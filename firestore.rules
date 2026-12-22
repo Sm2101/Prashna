@@ -24,6 +24,10 @@ service cloud.firestore {
       return isVerified() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'sumit.maurya.2101@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -238,6 +242,9 @@ service cloud.firestore {
         && data.mediaName is string && data.mediaName.size() <= 120
         && (data.body.size() >= 1 || data.mediaType != 'none')
         && data.replyCount is number && data.replyCount >= 0 && data.replyCount <= 100000
+        && (!('upvoteCount' in data) || (data.upvoteCount is number && data.upvoteCount >= 0 && data.upvoteCount <= 100000))
+        && (!('upvoterUids' in data) || isValidStringArray(data.upvoterUids, 300))
+        && (!('bestReplyId' in data) || (data.bestReplyId is string && data.bestReplyId.size() <= 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -261,6 +268,9 @@ service cloud.firestore {
         && data.mediaMime is string && data.mediaMime.size() <= 80
         && data.mediaName is string && data.mediaName.size() <= 120
         && (data.body.size() >= 1 || data.mediaType != 'none')
+        && (!('upvoteCount' in data) || (data.upvoteCount is number && data.upvoteCount >= 0 && data.upvoteCount <= 100000))
+        && (!('upvoterUids' in data) || isValidStringArray(data.upvoterUids, 300))
+        && (!('isBestSolution' in data) || data.isBestSolution is bool)
         && data.createdAt is timestamp;
     }
 
@@ -319,6 +329,10 @@ service cloud.firestore {
         && data.xp >= 0
         && data.xp <= 12150000
         && data.xp == (data.totalCorrect * 10 + data.totalAttempted * 2 + data.longestStreak * 15)
+        && (!('weekKey' in data) || (data.weekKey is string && data.weekKey.size() == 8 && data.weekKey.matches('^[0-9]{4}-W[0-9]{2}$')))
+        && (!('weeklyAttempted' in data) || (data.weeklyAttempted is number && data.weeklyAttempted >= 0 && data.weeklyAttempted <= 100000))
+        && (!('weeklyCorrect' in data) || (data.weeklyCorrect is number && data.weeklyCorrect >= 0 && data.weeklyCorrect <= 100000 && data.weeklyCorrect <= data.weeklyAttempted))
+        && (!('weeklyXp' in data) || (data.weeklyXp is number && data.weeklyXp >= 0 && data.weeklyXp <= 1200000 && data.weeklyXp == (data.weeklyCorrect * 10 + data.weeklyAttempted * 2)))
         && data.lastActiveDate is string
         && data.lastActiveDate.size() == 10
         && data.lastActiveDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -342,6 +356,23 @@ service cloud.firestore {
         && data.message.size() >= 5
         && data.message.size() <= 2000
         && data.status in ['open', 'reviewed', 'resolved']
+        && (!('adminReply' in data) || (data.adminReply is string && data.adminReply.size() <= 1000))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCommunityReport(data) {
+      return data.reporterUid is string
+        && data.reporterUid.size() >= 1
+        && data.reporterUid.size() <= 128
+        && data.reporterUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 100
+        && data.targetType in ['post', 'reply']
+        && isValidId(data.postId)
+        && data.replyId is string && data.replyId.size() <= 128
+        && isValidDepartment(data.department)
+        && data.reason in ['spam', 'incorrect', 'abusive', 'other']
+        && data.note is string && data.note.size() <= 500
+        && data.excerpt is string && data.excerpt.size() <= 300
         && data.createdAt is timestamp;
     }
 
@@ -558,7 +589,9 @@ service cloud.firestore {
         && incoming().keys().hasOnly([
           'department', 'authorUid', 'authorName', 'authorClass',
           'category', 'subject', 'body', 'mediaId', 'mediaType',
-          'mediaMime', 'mediaName', 'replyCount', 'createdAt', 'updatedAt'
+          'mediaMime', 'mediaName', 'replyCount',
+          'upvoteCount', 'upvoterUids', 'bestReplyId',
+          'createdAt', 'updatedAt'
         ])
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -575,13 +608,24 @@ service cloud.firestore {
         && (
           (existing().authorUid == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'category', 'subject', 'updatedAt'])) ||
+          (existing().authorUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['bestReplyId', 'updatedAt'])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['replyCount', 'updatedAt'])
-            && (incoming().replyCount == existing().replyCount + 1 || incoming().replyCount == existing().replyCount - 1))
+            && (incoming().replyCount == existing().replyCount + 1 || incoming().replyCount == existing().replyCount - 1)) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['upvoteCount', 'upvoterUids', 'updatedAt'])
+            && (
+              (incoming().upvoteCount == (('upvoteCount' in existing()) ? existing().upvoteCount : 0) + 1) ||
+              (incoming().upvoteCount == (('upvoteCount' in existing()) ? existing().upvoteCount : 0) - 1)
+            )
+            && (
+              incoming().upvoterUids.size() == (('upvoterUids' in existing()) ? existing().upvoterUids.size() : 0) + 1 ||
+              incoming().upvoterUids.size() == (('upvoterUids' in existing()) ? existing().upvoterUids.size() : 0) - 1
+            ))
         );
 
       allow delete: if isValidId(postId)
         && isVerified()
-        && existing().authorUid == request.auth.uid;
+        && (existing().authorUid == request.auth.uid || isAdmin());
 
       // ---- Replies Subcollection (Master Gate: same department) ----
       match /replies/{replyId} {
@@ -602,19 +646,40 @@ service cloud.firestore {
           ])
           && incoming().keys().hasOnly([
             'postId', 'department', 'authorUid', 'authorName', 'authorClass',
-            'body', 'mediaId', 'mediaType', 'mediaMime', 'mediaName', 'createdAt'
+            'body', 'mediaId', 'mediaType', 'mediaMime', 'mediaName',
+            'upvoteCount', 'upvoterUids', 'isBestSolution', 'createdAt'
           ])
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/communityPosts/$(postId))
           && get(/databases/$(database)/documents/communityPosts/$(postId)).data.department == incoming().department
           && userMatchesDepartment(incoming().department);
 
-        allow update: if false;
+        allow update: if isValidId(postId)
+          && isValidId(replyId)
+          && isVerified()
+          && isValidCommunityReply(incoming(), postId)
+          && incoming().authorUid == existing().authorUid
+          && incoming().department == existing().department
+          && incoming().createdAt == existing().createdAt
+          && userMatchesDepartment(existing().department)
+          && (
+            (get(/databases/$(database)/documents/communityPosts/$(postId)).data.authorUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['isBestSolution'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['upvoteCount', 'upvoterUids'])
+              && (
+                (incoming().upvoteCount == (('upvoteCount' in existing()) ? existing().upvoteCount : 0) + 1) ||
+                (incoming().upvoteCount == (('upvoteCount' in existing()) ? existing().upvoteCount : 0) - 1)
+              )
+              && (
+                incoming().upvoterUids.size() == (('upvoterUids' in existing()) ? existing().upvoterUids.size() : 0) + 1 ||
+                incoming().upvoterUids.size() == (('upvoterUids' in existing()) ? existing().upvoterUids.size() : 0) - 1
+              ))
+          );
 
         allow delete: if isValidId(postId)
           && isValidId(replyId)
           && isVerified()
-          && existing().authorUid == request.auth.uid;
+          && (existing().authorUid == request.auth.uid || isAdmin());
       }
     }
 
@@ -663,6 +728,7 @@ service cloud.firestore {
           'uid', 'displayName', 'department', 'studentClass',
           'totalAttempted', 'totalCorrect', 'accuracy',
           'currentStreak', 'longestStreak', 'xp',
+          'weekKey', 'weeklyAttempted', 'weeklyCorrect', 'weeklyXp',
           'lastActiveDate', 'updatedAt'
         ])
         && incoming().updatedAt == request.time;
@@ -676,16 +742,17 @@ service cloud.firestore {
           'displayName', 'department', 'studentClass',
           'totalAttempted', 'totalCorrect', 'accuracy',
           'currentStreak', 'longestStreak', 'xp',
+          'weekKey', 'weeklyAttempted', 'weeklyCorrect', 'weeklyXp',
           'lastActiveDate', 'updatedAt'
         ]);
 
       allow delete: if isValidId(userId) && isVerifiedOwner(userId);
     }
 
-    // ---- Feedback & Issue Reports (owner-only, immutable, no email PII) ----
+    // ---- Feedback & Issue Reports (owner + admin only, no email PII) ----
     match /feedbackReports/{reportId} {
-      allow get: if isValidId(reportId) && isOwner(existing().authorUid);
-      allow list: if isSignedIn() && existing().authorUid == request.auth.uid;
+      allow get: if isValidId(reportId) && (isOwner(existing().authorUid) || isAdmin());
+      allow list: if isSignedIn() && (existing().authorUid == request.auth.uid || isAdmin());
 
       allow create: if isValidId(reportId)
         && isVerified()
@@ -702,11 +769,39 @@ service cloud.firestore {
         ])
         && incoming().createdAt == request.time;
 
-      allow update: if false;
+      allow update: if isValidId(reportId)
+        && isAdmin()
+        && isValidFeedbackReport(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminReply']);
 
       allow delete: if isValidId(reportId)
         && isVerified()
-        && existing().authorUid == request.auth.uid;
+        && (existing().authorUid == request.auth.uid || isAdmin());
+    }
+
+    // ---- Community Moderation Reports (create by verified student, read/manage by admin only) ----
+    match /communityReports/{reportId} {
+      allow get: if isValidId(reportId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(reportId)
+        && isVerified()
+        && isValidCommunityReport(incoming())
+        && incoming().reporterUid == request.auth.uid
+        && incoming().keys().hasAll([
+          'reporterUid', 'reporterName', 'targetType', 'postId',
+          'replyId', 'department', 'reason', 'note', 'excerpt', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'reporterUid', 'reporterName', 'targetType', 'postId',
+          'replyId', 'department', 'reason', 'note', 'excerpt', 'createdAt'
+        ])
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(reportId) && isAdmin();
     }
   }
 }

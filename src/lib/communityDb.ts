@@ -429,3 +429,166 @@ export async function deleteCommunityReply(
     handleFirestoreError(err, OperationType.DELETE, `communityPosts/${post.id}/replies/${reply.id}`);
   }
 }
+
+export async function togglePostUpvote(
+  post: CommunityPost,
+  uid: string
+): Promise<{ upvoteCount: number; upvoterUids: string[] }> {
+  const currentUids = Array.isArray(post.upvoterUids) ? post.upvoterUids : [];
+  const hasUpvoted = currentUids.includes(uid);
+  const nextUids = hasUpvoted
+    ? currentUids.filter((id) => id !== uid)
+    : [...currentUids, uid].slice(-300);
+  const currentCount = typeof post.upvoteCount === 'number' ? post.upvoteCount : currentUids.length;
+  const nextCount = hasUpvoted ? Math.max(0, currentCount - 1) : currentCount + 1;
+
+  try {
+    await updateDoc(doc(db, 'communityPosts', post.id), {
+      upvoteCount: nextCount,
+      upvoterUids: nextUids,
+      updatedAt: serverTimestamp(),
+    });
+    return { upvoteCount: nextCount, upvoterUids: nextUids };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `communityPosts/${post.id}`);
+  }
+}
+
+export async function toggleReplyUpvote(
+  postId: string,
+  reply: CommunityReply,
+  uid: string
+): Promise<{ upvoteCount: number; upvoterUids: string[] }> {
+  const currentUids = Array.isArray(reply.upvoterUids) ? reply.upvoterUids : [];
+  const hasUpvoted = currentUids.includes(uid);
+  const nextUids = hasUpvoted
+    ? currentUids.filter((id) => id !== uid)
+    : [...currentUids, uid].slice(-300);
+  const currentCount = typeof reply.upvoteCount === 'number' ? reply.upvoteCount : currentUids.length;
+  const nextCount = hasUpvoted ? Math.max(0, currentCount - 1) : currentCount + 1;
+
+  try {
+    await updateDoc(doc(db, 'communityPosts', postId, 'replies', reply.id), {
+      upvoteCount: nextCount,
+      upvoterUids: nextUids,
+    });
+    return { upvoteCount: nextCount, upvoterUids: nextUids };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `communityPosts/${postId}/replies/${reply.id}`);
+  }
+}
+
+export async function markBestSolution(
+  post: CommunityPost,
+  targetReply: CommunityReply,
+  allReplies: CommunityReply[]
+): Promise<{ bestReplyId: string }> {
+  const isAlreadyBest = post.bestReplyId === targetReply.id || Boolean(targetReply.isBestSolution);
+  const nextBestReplyId = isAlreadyBest ? '' : targetReply.id;
+
+  try {
+    // Unmark any previously marked reply first
+    const prevBest = allReplies.filter((r) => r.isBestSolution && r.id !== targetReply.id);
+    for (const r of prevBest) {
+      await updateDoc(doc(db, 'communityPosts', post.id, 'replies', r.id), {
+        isBestSolution: false,
+      });
+    }
+    await updateDoc(doc(db, 'communityPosts', post.id, 'replies', targetReply.id), {
+      isBestSolution: !isAlreadyBest,
+    });
+    await updateDoc(doc(db, 'communityPosts', post.id), {
+      bestReplyId: nextBestReplyId,
+      updatedAt: serverTimestamp(),
+    });
+    return { bestReplyId: nextBestReplyId };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `communityPosts/${post.id}`);
+  }
+}
+
+export async function createCommunityReport(params: {
+  profile: UserProfile;
+  targetType: 'post' | 'reply';
+  postId: string;
+  replyId?: string;
+  department: DepartmentId;
+  reason: 'spam' | 'incorrect' | 'abusive' | 'other';
+  note: string;
+  excerpt: string;
+}): Promise<void> {
+  const reportId = makeId('crpt');
+  const path = `communityReports/${reportId}`;
+  try {
+    await setDoc(doc(db, 'communityReports', reportId), {
+      reporterUid: params.profile.uid,
+      reporterName: clamp(params.profile.displayName, 100) || 'Student',
+      targetType: params.targetType,
+      postId: params.postId,
+      replyId: params.replyId ?? '',
+      department: params.department,
+      reason: params.reason,
+      note: clamp(params.note, 500),
+      excerpt: clamp(params.excerpt, 300),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchCommunityReportsAdmin() {
+  const path = 'communityReports';
+  try {
+    const snap = await getDocs(query(collection(db, 'communityReports'), limit(100)));
+    const rows = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as {
+        reporterUid: string;
+        reporterName: string;
+        targetType: 'post' | 'reply';
+        postId: string;
+        replyId: string;
+        department: DepartmentId;
+        reason: 'spam' | 'incorrect' | 'abusive' | 'other';
+        note: string;
+        excerpt: string;
+        createdAt?: { toDate?: () => Date; seconds?: number };
+      }),
+    }));
+    return rows.sort((a, b) => {
+      const aSec = a.createdAt?.seconds ?? (a.createdAt?.toDate ? a.createdAt.toDate().getTime() / 1000 : 0);
+      const bSec = b.createdAt?.seconds ?? (b.createdAt?.toDate ? b.createdAt.toDate().getTime() / 1000 : 0);
+      return bSec - aSec;
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function deleteCommunityReportAdmin(reportId: string): Promise<void> {
+  const path = `communityReports/${reportId}`;
+  try {
+    await deleteDoc(doc(db, 'communityReports', reportId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteCommunityPostAdmin(postId: string): Promise<void> {
+  const path = `communityPosts/${postId}`;
+  try {
+    await deleteDoc(doc(db, 'communityPosts', postId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteCommunityReplyAdmin(postId: string, replyId: string): Promise<void> {
+  const path = `communityPosts/${postId}/replies/${replyId}`;
+  try {
+    await deleteDoc(doc(db, 'communityPosts', postId, 'replies', replyId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}

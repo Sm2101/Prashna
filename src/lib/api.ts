@@ -9,7 +9,8 @@ import type {
 export async function generateQuestionBatch(
   config: PracticeConfig,
   count: number,
-  excludePrompts: string[] = []
+  excludePrompts: string[] = [],
+  fastStart = false
 ): Promise<{ questions: GeneratedQuestion[]; citations: CitationSource[] }> {
   const res = await fetch('/api/questions/generate', {
     method: 'POST',
@@ -26,6 +27,7 @@ export async function generateQuestionBatch(
       focusTopics: (config.focusTopics ?? []).slice(0, 6),
       excludePrompts: excludePrompts.slice(-15).map((p) => p.slice(0, 180)),
       seedQuery: config.seedQuery ?? '',
+      fastStart,
     }),
   });
 

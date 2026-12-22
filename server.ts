@@ -199,6 +199,7 @@ const generateSchema = z.object({
     .default([]),
   excludePrompts: z.array(z.string().max(200)).max(20).optional().default([]),
   seedQuery: z.string().max(200).optional().default(''),
+  fastStart: z.boolean().optional().default(false),
 });
 
 const pyqSearchSchema = z.object({
@@ -320,7 +321,7 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
     let groundingNotes = '';
     let citations: ExtractedCitation[] = [];
 
-    if (params.sourceMix === 'pyq' || params.sourceMix === 'all') {
+    if ((params.sourceMix === 'pyq' || params.sourceMix === 'all') && !params.fastStart) {
       try {
         const searchSubject = params.subject || params.focusTopics[0]?.subject || '';
         const searchChapter = params.chapter || params.focusTopics[0]?.chapter || '';
@@ -391,7 +392,7 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
     const systemInstruction = [
       `You are a senior Indian exam paper setter for ${examLabel}.`,
       'Double-check EVERY calculation, sign convention, unit conversion, and answer key BEFORE outputting.',
-      'Use clean plain-text Unicode math/chemistry notation (e.g., x², √3, π, ∫, ΔH, →, ⇌, °C, Ω, μF, CO₂, H₂SO₄) instead of raw LaTeX delimiters like $...$ or \\frac{}{}.',
+      'Format math/chemistry expressions cleanly using standard inline LaTeX wrapped in single $...$ (e.g., $\\frac{a}{b}$, $x^2$, $\\sqrt{3}$, $\\int_0^1 x\\,dx$) OR clean Unicode symbols (e.g., ΔH, →, ⇌, °C, Ω, μF, CO₂, H₂SO₄). Keep expressions readable and never leave raw un-delimited backslash commands.',
       'Return strictly valid JSON matching the requested schema.',
     ].join(' ');
 

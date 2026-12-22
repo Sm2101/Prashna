@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   Flame,
   Loader2,
   Medal,
@@ -16,7 +17,10 @@ import {
 import {
   buildLeaderboardPayload,
   fetchLeaderboardEntries,
+  getCurrentWeekKey,
+  getMilestoneBadges,
   syncLeaderboardEntryStrict,
+  type MilestoneBadge,
 } from '../lib/leaderboardDb';
 import type {
   LeaderboardEntry,
@@ -30,6 +34,8 @@ interface LeaderboardViewProps {
   onStartPractice: () => void;
 }
 
+type LeaderboardPeriod = 'weekly' | 'all_time';
+
 const CLASS_LABEL_MAP = new Map<string, string>(STUDENT_CLASSES.map((c) => [c.id, c.label]));
 
 const SORT_OPTIONS: { id: LeaderboardSort; label: string }[] = [
@@ -39,6 +45,13 @@ const SORT_OPTIONS: { id: LeaderboardSort; label: string }[] = [
   { id: 'solved', label: 'Solved' },
 ];
 
+const BADGE_TONE_CLASSES: Record<MilestoneBadge['tone'], string> = {
+  blue: 'bg-blue-50 text-blue-700 border-blue-200',
+  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  amber: 'bg-amber-50 text-amber-800 border-amber-200',
+  slate: 'bg-slate-100 text-slate-700 border-slate-200',
+};
+
 function getInitials(name: string): string {
   const parts = (name || 'S').trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return 'S';
@@ -46,41 +59,84 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-function compareEntries(a: LeaderboardEntry, b: LeaderboardEntry, sort: LeaderboardSort): number {
+function getEffectiveXp(entry: LeaderboardEntry, period: LeaderboardPeriod, weekKey: string): number {
+  if (period === 'weekly') {
+    return entry.weekKey === weekKey ? Math.max(0, entry.weeklyXp ?? 0) : 0;
+  }
+  return entry.xp;
+}
+
+function getEffectiveSolved(entry: LeaderboardEntry, period: LeaderboardPeriod, weekKey: string): number {
+  if (period === 'weekly') {
+    return entry.weekKey === weekKey ? Math.max(0, entry.weeklyAttempted ?? 0) : 0;
+  }
+  return entry.totalAttempted;
+}
+
+function getEffectiveAccuracy(entry: LeaderboardEntry, period: LeaderboardPeriod, weekKey: string): number {
+  if (period === 'weekly') {
+    if (entry.weekKey !== weekKey) return 0;
+    const att = Math.max(0, entry.weeklyAttempted ?? 0);
+    const cor = Math.max(0, entry.weeklyCorrect ?? 0);
+    return att > 0 ? Math.round((cor / att) * 100) : 0;
+  }
+  return entry.accuracy;
+}
+
+function compareEntries(
+  a: LeaderboardEntry,
+  b: LeaderboardEntry,
+  sort: LeaderboardSort,
+  period: LeaderboardPeriod,
+  weekKey: string
+): number {
+  const aXp = getEffectiveXp(a, period, weekKey);
+  const bXp = getEffectiveXp(b, period, weekKey);
+  const aSolved = getEffectiveSolved(a, period, weekKey);
+  const bSolved = getEffectiveSolved(b, period, weekKey);
+  const aAcc = getEffectiveAccuracy(a, period, weekKey);
+  const bAcc = getEffectiveAccuracy(b, period, weekKey);
+
   if (sort === 'streak') {
     if (b.currentStreak !== a.currentStreak) return b.currentStreak - a.currentStreak;
     if (b.longestStreak !== a.longestStreak) return b.longestStreak - a.longestStreak;
-    return b.xp - a.xp;
+    return bXp - aXp;
   }
   if (sort === 'accuracy') {
-    const aQualified = a.totalAttempted >= 5 ? 1 : 0;
-    const bQualified = b.totalAttempted >= 5 ? 1 : 0;
+    const aQualified = aSolved >= 5 ? 1 : 0;
+    const bQualified = bSolved >= 5 ? 1 : 0;
     if (bQualified !== aQualified) return bQualified - aQualified;
-    if (b.accuracy !== a.accuracy) return b.accuracy - a.accuracy;
-    return b.totalAttempted - a.totalAttempted;
+    if (bAcc !== aAcc) return bAcc - aAcc;
+    return bSolved - aSolved;
   }
   if (sort === 'solved') {
-    if (b.totalAttempted !== a.totalAttempted) return b.totalAttempted - a.totalAttempted;
-    return b.xp - a.xp;
+    if (bSolved !== aSolved) return bSolved - aSolved;
+    return bXp - aXp;
   }
-  // Default: XP
-  if (b.xp !== a.xp) return b.xp - a.xp;
-  if (b.totalCorrect !== a.totalCorrect) return b.totalCorrect - a.totalCorrect;
+  if (bXp !== aXp) return bXp - aXp;
+  if (bSolved !== aSolved) return bSolved - aSolved;
   return b.currentStreak - a.currentStreak;
 }
 
-function formatPrimaryMetric(entry: LeaderboardEntry, sort: LeaderboardSort): string {
+function formatPrimaryMetric(
+  entry: LeaderboardEntry,
+  sort: LeaderboardSort,
+  period: LeaderboardPeriod,
+  weekKey: string
+): string {
   if (sort === 'streak') return `${entry.currentStreak}d`;
-  if (sort === 'accuracy') return `${entry.accuracy}%`;
-  if (sort === 'solved') return String(entry.totalAttempted);
-  return `${entry.xp.toLocaleString()} XP`;
+  if (sort === 'accuracy') return `${getEffectiveAccuracy(entry, period, weekKey)}%`;
+  if (sort === 'solved') return String(getEffectiveSolved(entry, period, weekKey));
+  return `${getEffectiveXp(entry, period, weekKey).toLocaleString()} XP`;
 }
 
 export function LeaderboardView({ profile, onStartPractice }: LeaderboardViewProps) {
   const department = getDepartmentForExam(profile.activeExam);
   const deptSpec = DEPARTMENT_CATALOG[department];
+  const currentWeekKey = getCurrentWeekKey();
 
   const [scope, setScope] = useState<LeaderboardScope>('department');
+  const [period, setPeriod] = useState<LeaderboardPeriod>('weekly');
   const [sortBy, setSortBy] = useState<LeaderboardSort>('xp');
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -97,23 +153,22 @@ export function LeaderboardView({ profile, onStartPractice }: LeaderboardViewPro
       setError('');
 
       try {
-        // Ensure the logged-in student's latest stats are always published
-        // (especially helpful for accounts created before Leaderboard was added).
-        const localEntry = buildLeaderboardPayload(profile);
         const rows = await fetchLeaderboardEntries(scope, department, 100);
-        const existingMine = rows.find((r) => r.uid === profile.uid);
+        const existingMine = rows.find((r) => r.uid === profile.uid) ?? null;
+        const localEntry = buildLeaderboardPayload(profile, existingMine);
 
         const needsSync =
           !existingMine ||
           existingMine.xp !== localEntry.xp ||
+          existingMine.weekKey !== localEntry.weekKey ||
           existingMine.department !== localEntry.department ||
           existingMine.displayName !== localEntry.displayName ||
           existingMine.currentStreak !== localEntry.currentStreak;
 
         if (needsSync) {
-          await syncLeaderboardEntryStrict(profile);
+          const synced = await syncLeaderboardEntryStrict(profile, existingMine);
           const merged = rows.filter((r) => r.uid !== profile.uid);
-          merged.push(localEntry);
+          merged.push(synced);
           setEntries(merged);
         } else {
           setEntries(rows);
@@ -137,15 +192,17 @@ export function LeaderboardView({ profile, onStartPractice }: LeaderboardViewPro
   }, [loadBoard]);
 
   const rankedEntries = useMemo(() => {
-    return [...entries].sort((a, b) => compareEntries(a, b, sortBy));
-  }, [entries, sortBy]);
+    return [...entries].sort((a, b) => compareEntries(a, b, sortBy, period, currentWeekKey));
+  }, [entries, sortBy, period, currentWeekKey]);
 
   const myRankIndex = useMemo(
     () => rankedEntries.findIndex((e) => e.uid === profile.uid),
     [rankedEntries, profile.uid]
   );
 
-  const myEntry = myRankIndex >= 0 ? rankedEntries[myRankIndex] : buildLeaderboardPayload(profile);
+  const myEntry =
+    myRankIndex >= 0 ? rankedEntries[myRankIndex] : buildLeaderboardPayload(profile, null);
+  const myBadges = useMemo(() => getMilestoneBadges(myEntry), [myEntry]);
   const topThree = rankedEntries.slice(0, 3);
 
   const podiumStyles = [
@@ -184,12 +241,16 @@ export function LeaderboardView({ profile, onStartPractice }: LeaderboardViewPro
             {scope === 'department' ? `${deptSpec.shortName} Leaderboard` : 'All-India Leaderboard'}
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            {scope === 'department'
-              ? `Live rankings across ${deptSpec.shortName} aspirants. Switch active exam to view another department.`
-              : 'Top students across JEE, NEET, CBSE Class 10 & 12, and CUET.'}
+            {period === 'weekly'
+              ? `Weekly sprint (${currentWeekKey}) — resets automatically every Monday.`
+              : scope === 'department'
+              ? `All-time rankings across ${deptSpec.shortName} aspirants.`
+              : 'Top all-time students across JEE, NEET, CBSE Class 10 & 12, and CUET.'}
           </p>
           <p className="text-xs font-mono text-slate-500 mt-1.5 tabular-nums">
-            XP formula: +10/correct · +2/attempted · +15/best streak day
+            {period === 'weekly'
+              ? 'Weekly XP: +10/correct · +2/attempted'
+              : 'All-time XP: +10/correct · +2/attempted · +15/best streak day'}
           </p>
         </div>
 
@@ -205,30 +266,57 @@ export function LeaderboardView({ profile, onStartPractice }: LeaderboardViewPro
       </div>
 
       {/* Controls Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
-        <div className="inline-flex p-1 bg-slate-100 rounded-lg self-start">
-          <button
-            type="button"
-            onClick={() => setScope('department')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              scope === 'department'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {deptSpec.shortName} Department
-          </button>
-          <button
-            type="button"
-            onClick={() => setScope('global')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              scope === 'global'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            All India
-          </button>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex p-1 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setPeriod('weekly')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                period === 'weekly'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              This Week
+            </button>
+            <button
+              type="button"
+              onClick={() => setPeriod('all_time')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                period === 'all_time'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              All Time
+            </button>
+          </div>
+
+          <div className="inline-flex p-1 bg-slate-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setScope('department')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                scope === 'department'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {deptSpec.shortName} Dept
+            </button>
+            <button
+              type="button"
+              onClick={() => setScope('global')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                scope === 'global'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              All India
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -265,45 +353,73 @@ export function LeaderboardView({ profile, onStartPractice }: LeaderboardViewPro
         </div>
       )}
 
-      {/* Your Standing Strip */}
-      <div className="bg-white border border-blue-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-11 h-11 rounded-full bg-blue-700 text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
-            {getInitials(myEntry.displayName)}
+      {/* Your Standing Strip + Milestone Badges */}
+      <div className="bg-white border border-blue-200 rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-full bg-blue-700 text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
+              {getInitials(myEntry.displayName)}
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-blue-700">
+                Your {period === 'weekly' ? 'weekly' : 'all-time'} standing
+              </p>
+              <p className="font-display text-base font-bold text-slate-900 truncate">
+                {myEntry.displayName}
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <p className="text-xs font-medium text-blue-700">Your current standing</p>
-            <p className="font-display text-base font-bold text-slate-900 truncate">
-              {myEntry.displayName}
-            </p>
+
+          <div className="grid grid-cols-4 gap-4 sm:gap-7 text-left sm:text-right">
+            <div>
+              <p className="text-[11px] text-slate-500">Rank</p>
+              <p className="font-mono text-base font-semibold text-slate-900 tabular-nums">
+                {loading ? '—' : myRankIndex >= 0 ? `#${myRankIndex + 1}` : 'Unranked'}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500">
+                {period === 'weekly' ? 'Week XP' : 'XP'}
+              </p>
+              <p className="font-mono text-base font-semibold text-blue-700 tabular-nums">
+                {getEffectiveXp(myEntry, period, currentWeekKey).toLocaleString()}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500">Accuracy</p>
+              <p className="font-mono text-base font-semibold text-slate-900 tabular-nums">
+                {getEffectiveAccuracy(myEntry, period, currentWeekKey)}%
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500">Streak</p>
+              <p className="font-mono text-base font-semibold text-slate-900 tabular-nums">
+                {myEntry.currentStreak}d
+              </p>
+            </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-4 sm:gap-7 text-left sm:text-right">
-          <div>
-            <p className="text-[11px] text-slate-500">Rank</p>
-            <p className="font-mono text-base font-semibold text-slate-900 tabular-nums">
-              {loading ? '—' : myRankIndex >= 0 ? `#${myRankIndex + 1}` : 'Unranked'}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] text-slate-500">XP</p>
-            <p className="font-mono text-base font-semibold text-blue-700 tabular-nums">
-              {myEntry.xp.toLocaleString()}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] text-slate-500">Accuracy</p>
-            <p className="font-mono text-base font-semibold text-slate-900 tabular-nums">
-              {myEntry.accuracy}%
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] text-slate-500">Streak</p>
-            <p className="font-mono text-base font-semibold text-slate-900 tabular-nums">
-              {myEntry.currentStreak}d
-            </p>
-          </div>
+        {/* Earned Milestone Badges */}
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 mr-1">
+            <Award className="w-3.5 h-3.5" />
+            Milestones:
+          </span>
+          {myBadges.length === 0 ? (
+            <span className="text-[11px] text-slate-500">
+              Solve your first question to unlock badges.
+            </span>
+          ) : (
+            myBadges.map((b) => (
+              <span
+                key={b.id}
+                className={`px-2 py-0.5 text-[11px] font-medium border rounded-md ${BADGE_TONE_CLASSES[b.tone]}`}
+              >
+                {b.label}
+              </span>
+            ))
+          )}
         </div>
       </div>
 
@@ -373,12 +489,12 @@ export function LeaderboardView({ profile, onStartPractice }: LeaderboardViewPro
 
                   <div className="pt-3 border-t border-slate-200/70 flex items-center justify-between text-xs">
                     <span className="font-mono text-base font-semibold text-slate-900 tabular-nums">
-                      {formatPrimaryMetric(entry, sortBy)}
+                      {formatPrimaryMetric(entry, sortBy, period, currentWeekKey)}
                     </span>
                     <span className="inline-flex items-center gap-3 text-slate-600 font-mono tabular-nums">
                       <span className="inline-flex items-center gap-1">
                         <Target className="w-3 h-3 text-slate-400" />
-                        {entry.accuracy}%
+                        {getEffectiveAccuracy(entry, period, currentWeekKey)}%
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Flame className="w-3 h-3 text-amber-500" />
@@ -414,12 +530,15 @@ export function LeaderboardView({ profile, onStartPractice }: LeaderboardViewPro
                     <th className="py-3 px-4 text-right">Solved</th>
                     <th className="py-3 px-4 text-right">Accuracy</th>
                     <th className="py-3 px-4 text-right">Streak</th>
-                    <th className="py-3 px-4 text-right">XP</th>
+                    <th className="py-3 px-4 text-right">
+                      {period === 'weekly' ? 'Week XP' : 'XP'}
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-sm">
                   {rankedEntries.map((entry, idx) => {
                     const isMe = entry.uid === profile.uid;
+                    const rowBadges = getMilestoneBadges(entry).slice(-2);
                     return (
                       <tr
                         key={entry.uid}
@@ -438,14 +557,25 @@ export function LeaderboardView({ profile, onStartPractice }: LeaderboardViewPro
                               {getInitials(entry.displayName)}
                             </div>
                             <div className="min-w-0">
-                              <p className="font-medium text-slate-900 truncate">
-                                {entry.displayName}
-                                {isMe && (
-                                  <span className="ml-1.5 text-[11px] font-medium text-blue-700">
-                                    You
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="font-medium text-slate-900 truncate">
+                                  {entry.displayName}
+                                  {isMe && (
+                                    <span className="ml-1.5 text-[11px] font-medium text-blue-700">
+                                      You
+                                    </span>
+                                  )}
+                                </p>
+                                {rowBadges.map((b) => (
+                                  <span
+                                    key={b.id}
+                                    title={b.label}
+                                    className={`hidden sm:inline-block px-1.5 py-0.2 text-[10px] font-medium border rounded ${BADGE_TONE_CLASSES[b.tone]}`}
+                                  >
+                                    {b.shortLabel}
                                   </span>
-                                )}
-                              </p>
+                                ))}
+                              </div>
                               <p className="text-[11px] text-slate-500">
                                 {CLASS_LABEL_MAP.get(entry.studentClass) ?? entry.studentClass}
                               </p>
@@ -458,16 +588,16 @@ export function LeaderboardView({ profile, onStartPractice }: LeaderboardViewPro
                           </td>
                         )}
                         <td className="py-3 px-4 text-right font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
-                          {entry.totalAttempted}
+                          {getEffectiveSolved(entry, period, currentWeekKey)}
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
-                          {entry.accuracy}%
+                          {getEffectiveAccuracy(entry, period, currentWeekKey)}%
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-xs text-slate-700 tabular-nums whitespace-nowrap">
                           {entry.currentStreak}d
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-xs font-semibold text-blue-700 tabular-nums whitespace-nowrap">
-                          {entry.xp.toLocaleString()}
+                          {getEffectiveXp(entry, period, currentWeekKey).toLocaleString()}
                         </td>
                       </tr>
                     );

@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
+  CheckCircle2,
   FileAudio,
+  Flag,
   ImagePlus,
   Loader2,
   MessageSquare,
@@ -8,33 +11,45 @@ import {
   Search,
   Send,
   Square,
+  ThumbsUp,
   Trash2,
   Users,
   X,
 } from 'lucide-react';
 import { DEPARTMENT_CATALOG, getDepartmentForExam, STUDENT_CLASSES } from '../data/examCatalog';
+import { isAdminUser } from '../lib/admin';
 import {
   compressImageFile,
   createCommunityPost,
   createCommunityReply,
+  createCommunityReport,
   deleteCommunityPost,
   deleteCommunityReply,
   fetchCommunityMedia,
   fetchPostReplies,
+  markBestSolution,
   prepareAudioBlob,
   subscribeDepartmentPosts,
+  togglePostUpvote,
+  toggleReplyUpvote,
   type PreparedMedia,
 } from '../lib/communityDb';
+import { MathText } from './MathText';
 import type {
   CommunityCategory,
+  CommunityDraft,
   CommunityPost,
   CommunityReply,
+  CommunityReportReason,
+  DepartmentId,
   StudentClass,
   UserProfile,
 } from '../types/exam';
 
 interface CommunityViewProps {
   profile: UserProfile;
+  initialDraft?: CommunityDraft | null;
+  onDraftConsumed?: () => void;
 }
 
 const CATEGORIES: { id: CommunityCategory; label: string }[] = [
@@ -43,6 +58,21 @@ const CATEGORIES: { id: CommunityCategory; label: string }[] = [
   { id: 'resource', label: 'Resource' },
   { id: 'discussion', label: 'Discussion' },
 ];
+
+const REPORT_REASONS: { id: CommunityReportReason; label: string }[] = [
+  { id: 'spam', label: 'Spam or unrelated promotion' },
+  { id: 'incorrect', label: 'Misleading / incorrect solution' },
+  { id: 'abusive', label: 'Rude or inappropriate content' },
+  { id: 'other', label: 'Other issue' },
+];
+
+interface ReportTarget {
+  targetType: 'post' | 'reply';
+  postId: string;
+  replyId?: string;
+  department: DepartmentId;
+  excerpt: string;
+}
 
 function getClassLabel(cls: StudentClass): string {
   return STUDENT_CLASSES.find((c) => c.id === cls)?.label ?? cls;
@@ -296,23 +326,32 @@ function useMediaComposer() {
 function ReplyThread({
   post,
   profile,
+  isAdmin,
   onOpenImage,
   onReplyCountDelta,
+  onBestSolutionUpdated,
+  onRequestReport,
 }: {
   post: CommunityPost;
   profile: UserProfile;
+  isAdmin: boolean;
   onOpenImage: (url: string, alt: string) => void;
   onReplyCountDelta: (postId: string, delta: number) => void;
+  onBestSolutionUpdated: (postId: string, bestReplyId: string) => void;
+  onRequestReport: (target: ReportTarget) => void;
 }) {
   const [replies, setReplies] = useState<CommunityReply[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [body, setBody] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const imgInputRef = useRef<HTMLInputElement>(null);
   const audInputRef = useRef<HTMLInputElement>(null);
   const composer = useMediaComposer();
+
+  const isPostAuthor = post.authorUid === profile.uid;
 
   useEffect(() => {
     let cancelled = false;
@@ -332,6 +371,14 @@ function ReplyThread({
       cancelled = true;
     };
   }, [post.id, post.department]);
+
+  const sortedReplies = useMemo(() => {
+    return [...replies].sort((a, b) => {
+      const aBest = a.isBestSolution || post.bestReplyId === a.id ? 1 : 0;
+      const bBest = b.isBestSolution || post.bestReplyId === b.id ? 1 : 0;
+      return bBest - aBest;
+    });
+  }, [replies, post.bestReplyId]);
 
   const handleSubmitReply = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -366,51 +413,160 @@ function ReplyThread({
     }
   };
 
+  const handleUpvoteReply = async (reply: CommunityReply) => {
+    if (busyId === reply.id) return;
+    setBusyId(reply.id);
+    setError('');
+    try {
+      const next = await toggleReplyUpvote(post.id, reply, profile.uid);
+      setReplies((prev) =>
+        prev.map((r) =>
+          r.id === reply.id
+            ? { ...r, upvoteCount: next.upvoteCount, upvoterUids: next.upvoterUids }
+            : r
+        )
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not upvote reply.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleMarkBest = async (reply: CommunityReply) => {
+    if (!isPostAuthor || busyId === reply.id) return;
+    setBusyId(reply.id);
+    setError('');
+    try {
+      const { bestReplyId } = await markBestSolution(post, reply, replies);
+      setReplies((prev) =>
+        prev.map((r) => ({
+          ...r,
+          isBestSolution: r.id === bestReplyId,
+        }))
+      );
+      onBestSolutionUpdated(post.id, bestReplyId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update Best Solution.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   return (
     <div className="pt-4 mt-4 border-t border-slate-200 space-y-4">
       {loading ? (
         <p className="text-xs text-slate-500">Loading replies...</p>
-      ) : replies.length === 0 ? (
+      ) : sortedReplies.length === 0 ? (
         <p className="text-xs text-slate-500">No replies yet. Help out by sharing your approach.</p>
       ) : (
         <div className="space-y-3">
-          {replies.map((reply) => (
-            <div
-              key={reply.id}
-              className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-lg space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                <span>
-                  <strong className="font-medium text-slate-800">{reply.authorName}</strong>
-                  {' · '}
-                  {getClassLabel(reply.authorClass)}
-                  {' · '}
-                  {formatRelativeTime(reply.createdAt)}
-                </span>
-                {reply.authorUid === profile.uid && (
+          {sortedReplies.map((reply) => {
+            const isBest = Boolean(reply.isBestSolution || post.bestReplyId === reply.id);
+            const upvoters = Array.isArray(reply.upvoterUids) ? reply.upvoterUids : [];
+            const hasUpvoted = upvoters.includes(profile.uid);
+            const upvoteCount = typeof reply.upvoteCount === 'number' ? reply.upvoteCount : upvoters.length;
+
+            return (
+              <div
+                key={reply.id}
+                className={`p-3.5 rounded-lg border space-y-2 ${
+                  isBest
+                    ? 'bg-emerald-50/60 border-emerald-300'
+                    : 'bg-slate-50 border-slate-200/80'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>
+                      <strong className="font-medium text-slate-800">{reply.authorName}</strong>
+                      {' · '}
+                      {getClassLabel(reply.authorClass)}
+                      {' · '}
+                      {formatRelativeTime(reply.createdAt)}
+                    </span>
+                    {isBest && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 bg-emerald-100 rounded-md">
+                        <Award className="w-3 h-3" />
+                        Best Solution
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    {reply.authorUid !== profile.uid && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onRequestReport({
+                            targetType: 'reply',
+                            postId: post.id,
+                            replyId: reply.id,
+                            department: post.department,
+                            excerpt: reply.body || `[${reply.mediaType} attachment]`,
+                          })
+                        }
+                        aria-label="Report reply"
+                        className="text-slate-400 hover:text-amber-700 transition-colors"
+                      >
+                        <Flag className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {(reply.authorUid === profile.uid || isAdmin) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteReply(reply)}
+                        aria-label="Delete reply"
+                        className="text-slate-400 hover:text-red-700 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {reply.body && (
+                  <div className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
+                    <MathText text={reply.body} />
+                  </div>
+                )}
+                <MediaAttachment
+                  mediaId={reply.mediaId}
+                  mediaType={reply.mediaType}
+                  mediaName={reply.mediaName}
+                  onOpenImage={onOpenImage}
+                />
+                <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button
                     type="button"
-                    onClick={() => void handleDeleteReply(reply)}
-                    aria-label="Delete reply"
-                    className="text-slate-400 hover:text-red-700 transition-colors"
+                    disabled={busyId === reply.id}
+                    onClick={() => void handleUpvoteReply(reply)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                      hasUpvoted
+                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                        : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900'
+                    }`}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <ThumbsUp className="w-3 h-3" />
+                    <span className="font-mono tabular-nums">{upvoteCount}</span>
                   </button>
-                )}
+                  {isPostAuthor && (
+                    <button
+                      type="button"
+                      disabled={busyId === reply.id}
+                      onClick={() => void handleMarkBest(reply)}
+                      className={`inline-flex items-center gap-1 text-[11px] font-medium transition-colors ${
+                        isBest
+                          ? 'text-emerald-700 hover:text-slate-600'
+                          : 'text-slate-500 hover:text-emerald-700'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {isBest ? 'Remove Best Solution' : 'Mark Best Solution'}
+                    </button>
+                  )}
+                </div>
               </div>
-              {reply.body && (
-                <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
-                  {reply.body}
-                </p>
-              )}
-              <MediaAttachment
-                mediaId={reply.mediaId}
-                mediaType={reply.mediaType}
-                mediaName={reply.mediaName}
-                onOpenImage={onOpenImage}
-              />
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -421,7 +577,7 @@ function ReplyThread({
           maxLength={2000}
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          placeholder="Write a reply, shortcut, or explanation..."
+          placeholder="Write a reply, shortcut, or LaTeX formula like $x^2 + 1$..."
           className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30"
         />
 
@@ -527,18 +683,31 @@ function ReplyThread({
   );
 }
 
-export function CommunityView({ profile }: CommunityViewProps) {
+export function CommunityView({
+  profile,
+  initialDraft,
+  onDraftConsumed,
+}: CommunityViewProps) {
   const deptId = getDepartmentForExam(profile.activeExam);
   const dept = DEPARTMENT_CATALOG[deptId];
+  const isAdmin = isAdminUser(profile.email);
 
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [feedError, setFeedError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | CommunityCategory>('all');
   const [search, setSearch] = useState('');
   const [openPostId, setOpenPostId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
+  const [upvoteBusyId, setUpvoteBusyId] = useState<string | null>(null);
+
+  // Report modal state
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [reportReason, setReportReason] = useState<CommunityReportReason>('spam');
+  const [reportNote, setReportNote] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
 
   // Post composer state
   const [category, setCategory] = useState<CommunityCategory>('doubt');
@@ -549,13 +718,23 @@ export function CommunityView({ profile }: CommunityViewProps) {
 
   const imageInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const composer = useMediaComposer();
+
+  // Apply one-tap Ask in Community draft
+  useEffect(() => {
+    if (!initialDraft) return;
+    setCategory(initialDraft.category);
+    setSubject(initialDraft.subject);
+    setBody(initialDraft.body);
+    onDraftConsumed?.();
+    window.setTimeout(() => bodyRef.current?.focus(), 60);
+  }, [initialDraft, onDraftConsumed]);
 
   useEffect(() => {
     setLoading(true);
     setFeedError('');
     setOpenPostId(null);
-    setSubject('');
     const unsub = subscribeDepartmentPosts(
       deptId,
       (list) => {
@@ -618,11 +797,65 @@ export function CommunityView({ profile }: CommunityViewProps) {
     }
   };
 
+  const handleUpvotePost = async (post: CommunityPost) => {
+    if (upvoteBusyId === post.id) return;
+    setUpvoteBusyId(post.id);
+    setFeedError('');
+    try {
+      const next = await togglePostUpvote(post, profile.uid);
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === post.id
+            ? { ...p, upvoteCount: next.upvoteCount, upvoterUids: next.upvoterUids }
+            : p
+        )
+      );
+    } catch (err) {
+      setFeedError(err instanceof Error ? err.message : 'Could not upvote post.');
+    } finally {
+      setUpvoteBusyId(null);
+    }
+  };
+
+  const handleSubmitReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportTarget || reportSubmitting) return;
+    setReportSubmitting(true);
+    setFeedError('');
+    try {
+      await createCommunityReport({
+        profile,
+        targetType: reportTarget.targetType,
+        postId: reportTarget.postId,
+        replyId: reportTarget.replyId,
+        department: reportTarget.department,
+        reason: reportReason,
+        note: reportNote,
+        excerpt: reportTarget.excerpt,
+      });
+      setReportTarget(null);
+      setReportNote('');
+      setReportReason('spam');
+      setNotice('Report sent for review. Thank you for helping keep the community clean.');
+      window.setTimeout(() => setNotice(''), 3500);
+    } catch (err) {
+      setFeedError(err instanceof Error ? err.message : 'Could not submit report.');
+    } finally {
+      setReportSubmitting(false);
+    }
+  };
+
   const handleReplyCountDelta = (postId: string, delta: number) => {
     setPosts((prev) =>
       prev.map((p) =>
         p.id === postId ? { ...p, replyCount: Math.max(0, p.replyCount + delta) } : p
       )
+    );
+  };
+
+  const handleBestSolutionUpdated = (postId: string, bestReplyId: string) => {
+    setPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, bestReplyId } : p))
     );
   };
 
@@ -637,6 +870,12 @@ export function CommunityView({ profile }: CommunityViewProps) {
         </h1>
         <p className="text-sm text-slate-600 mt-1">{dept.description}</p>
       </div>
+
+      {notice && (
+        <div className="px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-medium text-emerald-800">
+          {notice}
+        </div>
+      )}
 
       {/* Composer */}
       <form
@@ -677,11 +916,12 @@ export function CommunityView({ profile }: CommunityViewProps) {
         </div>
 
         <textarea
+          ref={bodyRef}
           rows={3}
           maxLength={2500}
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          placeholder={`Share a ${dept.shortName} doubt, solution photo, voice note, or study tip...`}
+          placeholder={`Share a ${dept.shortName} doubt, solution photo, voice note, or math formula like $\\frac{a}{b}$...`}
           className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 resize-y"
         />
 
@@ -883,38 +1123,69 @@ export function CommunityView({ profile }: CommunityViewProps) {
         <div className="space-y-4">
           {filteredPosts.map((post) => {
             const isOpen = openPostId === post.id;
+            const upvoters = Array.isArray(post.upvoterUids) ? post.upvoterUids : [];
+            const hasUpvoted = upvoters.includes(profile.uid);
+            const upvoteCount = typeof post.upvoteCount === 'number' ? post.upvoteCount : upvoters.length;
+
             return (
               <article
                 key={post.id}
                 className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
               >
                 <div className="flex items-start justify-between gap-4">
-                  <div className="text-xs text-slate-500 leading-relaxed">
-                    <strong className="font-medium text-slate-900">{post.authorName}</strong>
-                    {' · '}
-                    {getClassLabel(post.authorClass)}
-                    {' · '}
-                    {formatRelativeTime(post.createdAt)}
-                    {' · '}
-                    <span className="capitalize">{post.category}</span>
-                    {post.subject ? ` · ${post.subject}` : ''}
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 leading-relaxed">
+                    <span>
+                      <strong className="font-medium text-slate-900">{post.authorName}</strong>
+                      {' · '}
+                      {getClassLabel(post.authorClass)}
+                      {' · '}
+                      {formatRelativeTime(post.createdAt)}
+                      {' · '}
+                      <span className="capitalize">{post.category}</span>
+                      {post.subject ? ` · ${post.subject}` : ''}
+                    </span>
+                    {post.bestReplyId && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md">
+                        <Award className="w-3 h-3" />
+                        Solved
+                      </span>
+                    )}
                   </div>
-                  {post.authorUid === profile.uid && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDeletePost(post)}
-                      aria-label="Delete post"
-                      className="text-slate-400 hover:text-red-700 transition-colors shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    {post.authorUid !== profile.uid && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReportTarget({
+                            targetType: 'post',
+                            postId: post.id,
+                            department: post.department,
+                            excerpt: post.body || `[${post.mediaType} attachment]`,
+                          })
+                        }
+                        aria-label="Report post"
+                        className="text-slate-400 hover:text-amber-700 transition-colors"
+                      >
+                        <Flag className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {(post.authorUid === profile.uid || isAdmin) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeletePost(post)}
+                        aria-label="Delete post"
+                        className="text-slate-400 hover:text-red-700 transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {post.body && (
-                  <p className="text-sm sm:text-[15px] text-slate-900 leading-relaxed whitespace-pre-wrap">
-                    {post.body}
-                  </p>
+                  <div className="text-sm sm:text-[15px] text-slate-900 leading-relaxed whitespace-pre-wrap">
+                    <MathText text={post.body} />
+                  </div>
                 )}
 
                 <MediaAttachment
@@ -924,7 +1195,21 @@ export function CommunityView({ profile }: CommunityViewProps) {
                   onOpenImage={(url, alt) => setLightbox({ url, alt })}
                 />
 
-                <div className="pt-1 flex items-center justify-between">
+                <div className="pt-1 flex flex-wrap items-center gap-4">
+                  <button
+                    type="button"
+                    disabled={upvoteBusyId === post.id}
+                    onClick={() => void handleUpvotePost(post)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors ${
+                      hasUpvoted
+                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                        : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900'
+                    }`}
+                  >
+                    <ThumbsUp className="w-3.5 h-3.5" />
+                    <span className="font-mono tabular-nums">{upvoteCount}</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setOpenPostId(isOpen ? null : post.id)}
@@ -942,13 +1227,93 @@ export function CommunityView({ profile }: CommunityViewProps) {
                   <ReplyThread
                     post={post}
                     profile={profile}
+                    isAdmin={isAdmin}
                     onOpenImage={(url, alt) => setLightbox({ url, alt })}
                     onReplyCountDelta={handleReplyCountDelta}
+                    onBestSolutionUpdated={handleBestSolutionUpdated}
+                    onRequestReport={(target) => setReportTarget(target)}
                   />
                 )}
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* Report Modal */}
+      {reportTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+          onClick={() => !reportSubmitting && setReportTarget(null)}
+        >
+          <form
+            onSubmit={(e) => void handleSubmitReport(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Report {reportTarget.targetType}
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">
+                  “{reportTarget.excerpt}”
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReportTarget(null)}
+                className="text-slate-400 hover:text-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-slate-700">Reason</span>
+              <select
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value as CommunityReportReason)}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+              >
+                {REPORT_REASONS.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-slate-700">Optional note</span>
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={reportNote}
+                onChange={(e) => setReportNote(e.target.value)}
+                placeholder="Briefly describe what looks wrong..."
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+              />
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setReportTarget(null)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={reportSubmitting}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 rounded-lg"
+              >
+                {reportSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Submit report
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

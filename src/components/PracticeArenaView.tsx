@@ -5,16 +5,19 @@ import {
   ArrowRight,
   Bookmark,
   CheckCircle2,
+  Download,
   ExternalLink,
   Flag,
   HelpCircle,
   Loader2,
+  MessageSquarePlus,
   RotateCcw,
   Send,
   Timer,
+  WifiOff,
   XCircle,
 } from 'lucide-react';
-import { getExamSpec } from '../data/examCatalog';
+import { getDepartmentForExam, getExamSpec } from '../data/examCatalog';
 import { generateQuestionBatch, requestConceptExplanation } from '../lib/api';
 import {
   createPracticeSession,
@@ -22,8 +25,17 @@ import {
   recordQuestionAttempt,
   saveBookmark,
 } from '../lib/db';
+import { saveQuestionsToOfflinePack } from '../lib/offlinePack';
+import {
+  clearSavedSession,
+  loadSavedSession,
+  saveActiveSession,
+  type SavedAnswerState,
+} from '../lib/resumeSession';
+import { MathText } from './MathText';
 import type {
   AttemptResult,
+  CommunityDraft,
   GeneratedQuestion,
   PracticeConfig,
   UserProfile,
@@ -34,17 +46,10 @@ interface PracticeArenaViewProps {
   config: PracticeConfig;
   onExit: (refreshData: boolean) => void;
   onProfileUpdated: (next: UserProfile) => void;
+  onAskInCommunity?: (draft: CommunityDraft) => void;
 }
 
-interface QuestionAnswerState {
-  draft: string;
-  submitted: boolean;
-  result?: AttemptResult;
-  marksDelta?: number;
-  timeSpentMs: number;
-  flagged: boolean;
-  bookmarked: boolean;
-}
+type QuestionAnswerState = SavedAnswerState;
 
 function gradeQuestion(
   question: GeneratedQuestion,
@@ -98,10 +103,13 @@ export function PracticeArenaView({
   config,
   onExit,
   onProfileUpdated,
+  onAskInCommunity,
 }: PracticeArenaViewProps) {
   const examSpec = getExamSpec(config.exam);
   const isTimed = config.mode === 'timed';
   const isEndless = config.mode === 'endless';
+  const isPreset = Boolean(config.presetQuestions && config.presetQuestions.length > 0);
+  const shouldAutoSave = !config.isOfflinePack && !config.isMistakeRetry;
 
   const [sessionId, setSessionId] = useState<string>('');
   const [questions, setQuestions] = useState<GeneratedQuestion[]>([]);
@@ -113,6 +121,7 @@ export function PracticeArenaView({
   const [showHint, setShowHint] = useState(false);
   const [sessionCompleted, setSessionCompleted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [offlineSavedLabel, setOfflineSavedLabel] = useState('');
   const [remainingSeconds, setRemainingSeconds] = useState(
     isTimed ? Math.max(60, config.durationMinutes * 60) : 0
   );
@@ -136,6 +145,7 @@ export function PracticeArenaView({
   });
   const prefetchingRef = useRef(false);
   const initializedRef = useRef(false);
+  const initialPrefetchDoneRef = useRef(false);
 
   useEffect(() => {
     profileRef.current = profile;
@@ -145,13 +155,66 @@ export function PracticeArenaView({
     setLoadingInitial(true);
     setErrorMsg('');
     try {
+      // 1. Resume saved session instantly
+      if (config.resumeSession) {
+        const saved = loadSavedSession(profileRef.current.uid);
+        if (saved && saved.questions.length > 0) {
+          setSessionId(saved.sessionId);
+          setQuestions(saved.questions);
+          setAnswers(saved.answers);
+          setCurrentIdx(Math.min(saved.currentIdx, saved.questions.length - 1));
+          setElapsedSeconds(saved.elapsedSeconds);
+          setRemainingSeconds(saved.remainingSeconds);
+          countersRef.current = saved.counters;
+          questionStartRef.current = Date.now();
+          initialPrefetchDoneRef.current = false;
+          setLoadingInitial(false);
+          return;
+        }
+      }
+
+      // 2. Instant preset questions (Mistake Retry or Offline Question Pack)
+      if (config.presetQuestions && config.presetQuestions.length > 0) {
+        const batch = config.presetQuestions;
+        let createdId = '';
+        if (!config.isOfflinePack && navigator.onLine) {
+          try {
+            createdId = await createPracticeSession(profileRef.current.uid, config);
+          } catch {
+            createdId = '';
+          }
+        }
+        setSessionId(createdId);
+        setQuestions(batch);
+        const initAnswers: Record<string, QuestionAnswerState> = {};
+        for (const q of batch) {
+          initAnswers[q.id] = {
+            draft: '',
+            submitted: false,
+            timeSpentMs: 0,
+            flagged: false,
+            bookmarked: false,
+          };
+        }
+        setAnswers(initAnswers);
+        setCurrentIdx(0);
+        questionStartRef.current = Date.now();
+        initialPrefetchDoneRef.current = true;
+        setLoadingInitial(false);
+        return;
+      }
+
+      // 3. Near-instant start: fetch first 2 questions with fastStart=true, prefetch the rest in background
       const initialCount = isEndless
-        ? 5
-        : Math.min(10, Math.max(1, config.targetCount));
+        ? 2
+        : Math.min(2, Math.max(1, config.targetCount));
       const [{ questions: batch }, createdId] = await Promise.all([
-        generateQuestionBatch(config, initialCount, []),
-        createPracticeSession(profileRef.current.uid, config),
+        generateQuestionBatch(config, initialCount, [], true),
+        createPracticeSession(profileRef.current.uid, config).catch(() => ''),
       ]);
+
+      saveQuestionsToOfflinePack(config.exam, batch);
+
       setSessionId(createdId);
       setQuestions(batch);
       const initAnswers: Record<string, QuestionAnswerState> = {};
@@ -167,6 +230,7 @@ export function PracticeArenaView({
       setAnswers(initAnswers);
       setCurrentIdx(0);
       questionStartRef.current = Date.now();
+      initialPrefetchDoneRef.current = false;
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Unable to start practice session.'
@@ -183,10 +247,10 @@ export function PracticeArenaView({
   }, [loadInitialSession]);
 
   const fetchMoreQuestions = useCallback(async () => {
-    if (prefetchingRef.current || loadingInitial) return;
+    if (isPreset || prefetchingRef.current || loadingInitial) return;
     const remainingTarget = isEndless
       ? 5
-      : Math.min(10, Math.max(0, config.targetCount - questions.length));
+      : Math.min(8, Math.max(0, config.targetCount - questions.length));
     if (remainingTarget <= 0) return;
 
     prefetchingRef.current = true;
@@ -196,8 +260,10 @@ export function PracticeArenaView({
       const { questions: nextBatch } = await generateQuestionBatch(
         config,
         remainingTarget,
-        excludePrompts
+        excludePrompts,
+        false
       );
+      saveQuestionsToOfflinePack(config.exam, nextBatch);
       setQuestions((prev) => [...prev, ...nextBatch]);
       setAnswers((prev) => {
         const copy = { ...prev };
@@ -224,22 +290,65 @@ export function PracticeArenaView({
       prefetchingRef.current = false;
       setLoadingMore(false);
     }
-  }, [config, currentIdx, isEndless, loadingInitial, questions]);
+  }, [config, currentIdx, isEndless, isPreset, loadingInitial, questions]);
 
-  // Prefetch seamlessly for endless streams or multi-batch sessions
+  // Immediate background prefetch after fastStart + ongoing stream prefetch
   useEffect(() => {
-    if (loadingInitial || sessionCompleted || questions.length === 0) return;
+    if (isPreset || loadingInitial || sessionCompleted || questions.length === 0) return;
+    const shouldKickOffRemaining =
+      !initialPrefetchDoneRef.current &&
+      (isEndless || questions.length < config.targetCount);
     const needMore = isEndless
       ? questions.length - currentIdx <= 2
-      : questions.length < config.targetCount && questions.length - currentIdx <= 2;
-    if (needMore && !prefetchingRef.current) {
+      : questions.length < config.targetCount && questions.length - currentIdx <= 3;
+
+    if ((shouldKickOffRemaining || needMore) && !prefetchingRef.current) {
+      initialPrefetchDoneRef.current = true;
       void fetchMoreQuestions();
     }
-  }, [currentIdx, fetchMoreQuestions, isEndless, loadingInitial, questions.length, sessionCompleted, config.targetCount]);
+  }, [
+    config.targetCount,
+    currentIdx,
+    fetchMoreQuestions,
+    isEndless,
+    isPreset,
+    loadingInitial,
+    questions.length,
+    sessionCompleted,
+  ]);
+
+  // Auto-save unfinished session to localStorage for instant Resume
+  useEffect(() => {
+    if (!shouldAutoSave || loadingInitial || sessionCompleted || questions.length === 0) return;
+    saveActiveSession({
+      version: 1,
+      uid: profileRef.current.uid,
+      savedAt: Date.now(),
+      sessionId,
+      config: { ...config, resumeSession: false },
+      questions,
+      answers,
+      currentIdx,
+      elapsedSeconds,
+      remainingSeconds,
+      counters: countersRef.current,
+    });
+  }, [
+    answers,
+    config,
+    currentIdx,
+    elapsedSeconds,
+    loadingInitial,
+    questions,
+    remainingSeconds,
+    sessionCompleted,
+    sessionId,
+    shouldAutoSave,
+  ]);
 
   // Timer tick
   const finishTimedTest = useCallback(async () => {
-    if (!sessionId || submitting || sessionCompleted) return;
+    if (submitting || sessionCompleted) return;
     setSubmitting(true);
     try {
       for (const q of questions) {
@@ -263,20 +372,22 @@ export function PracticeArenaView({
         };
         countersRef.current = nextCounters;
 
-        const { updatedProfile } = await recordQuestionAttempt({
-          uid: profileRef.current.uid,
-          sessionId,
-          question: q,
-          studentAnswer: st?.draft ?? '',
-          result,
-          marksDelta,
-          maxMarksForQuestion: examSpec.correctMarks,
-          timeSpentMs: spent,
-          profile: profileRef.current,
-          sessionCounters: nextCounters,
-        });
-        profileRef.current = updatedProfile;
-        onProfileUpdated(updatedProfile);
+        if (sessionId && navigator.onLine && !config.isOfflinePack) {
+          const { updatedProfile } = await recordQuestionAttempt({
+            uid: profileRef.current.uid,
+            sessionId,
+            question: q,
+            studentAnswer: st?.draft ?? '',
+            result,
+            marksDelta,
+            maxMarksForQuestion: examSpec.correctMarks,
+            timeSpentMs: spent,
+            profile: profileRef.current,
+            sessionCounters: nextCounters,
+          });
+          profileRef.current = updatedProfile;
+          onProfileUpdated(updatedProfile);
+        }
 
         setAnswers((prev) => ({
           ...prev,
@@ -289,14 +400,27 @@ export function PracticeArenaView({
         }));
       }
 
-      await finalizePracticeSession(profileRef.current.uid, sessionId, countersRef.current);
+      if (sessionId && navigator.onLine && !config.isOfflinePack) {
+        await finalizePracticeSession(profileRef.current.uid, sessionId, countersRef.current);
+      }
+      if (shouldAutoSave) clearSavedSession(profileRef.current.uid);
       setSessionCompleted(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to submit test.');
     } finally {
       setSubmitting(false);
     }
-  }, [answers, examSpec, onProfileUpdated, questions, sessionCompleted, sessionId, submitting]);
+  }, [
+    answers,
+    config.isOfflinePack,
+    examSpec,
+    onProfileUpdated,
+    questions,
+    sessionCompleted,
+    sessionId,
+    shouldAutoSave,
+    submitting,
+  ]);
 
   useEffect(() => {
     if (loadingInitial || sessionCompleted || questions.length === 0) return;
@@ -333,34 +457,49 @@ export function PracticeArenaView({
     return delta;
   };
 
-  const navigateTo = (nextIdx: number) => {
-    if (nextIdx < 0 || nextIdx >= questions.length) return;
-    if (currentQuestion) {
-      commitQuestionTime(currentQuestion.id);
-    }
-    setShowHint(false);
-    setMentorQuestion('');
-    setMentorReply('');
-    setMentorError('');
-    setCurrentIdx(nextIdx);
-  };
+  const navigateTo = useCallback(
+    (nextIdx: number) => {
+      if (nextIdx < 0 || nextIdx >= questions.length) return;
+      if (currentQuestion) {
+        const delta = Math.max(0, Date.now() - questionStartRef.current);
+        questionStartRef.current = Date.now();
+        setAnswers((prev) => {
+          const existing = prev[currentQuestion.id];
+          if (!existing) return prev;
+          return {
+            ...prev,
+            [currentQuestion.id]: { ...existing, timeSpentMs: existing.timeSpentMs + delta },
+          };
+        });
+      }
+      setShowHint(false);
+      setMentorQuestion('');
+      setMentorReply('');
+      setMentorError('');
+      setCurrentIdx(nextIdx);
+    },
+    [currentQuestion, questions.length]
+  );
 
-  const handleSetDraft = (value: string) => {
-    if (!currentQuestion || (!isTimed && currentState?.submitted)) return;
-    setAnswers((prev) => ({
-      ...prev,
-      [currentQuestion.id]: {
-        ...(prev[currentQuestion.id] ?? {
-          draft: '',
-          submitted: false,
-          timeSpentMs: 0,
-          flagged: false,
-          bookmarked: false,
-        }),
-        draft: value,
-      },
-    }));
-  };
+  const handleSetDraft = useCallback(
+    (value: string) => {
+      if (!currentQuestion || (!isTimed && currentState?.submitted)) return;
+      setAnswers((prev) => ({
+        ...prev,
+        [currentQuestion.id]: {
+          ...(prev[currentQuestion.id] ?? {
+            draft: '',
+            submitted: false,
+            timeSpentMs: 0,
+            flagged: false,
+            bookmarked: false,
+          }),
+          draft: value,
+        },
+      }));
+    },
+    [currentQuestion, currentState?.submitted, isTimed]
+  );
 
   const handleToggleFlag = () => {
     if (!currentQuestion) return;
@@ -375,6 +514,10 @@ export function PracticeArenaView({
 
   const handleToggleBookmark = async () => {
     if (!currentQuestion) return;
+    if (!navigator.onLine) {
+      setErrorMsg('You are offline — reconnect to sync bookmarks to your notebook.');
+      return;
+    }
     try {
       await saveBookmark(profile.uid, currentQuestion, 'manual', '');
       setAnswers((prev) => ({
@@ -389,81 +532,190 @@ export function PracticeArenaView({
     }
   };
 
-  const handleCheckSingle = async (skip = false) => {
-    if (!currentQuestion || !sessionId || submitting || currentState?.submitted) return;
-    const delta = commitQuestionTime(currentQuestion.id);
-    const totalSpent = (currentState?.timeSpentMs ?? 0) + delta;
-    const studentAnswer = skip ? '' : currentState?.draft ?? '';
-    const { result, marksDelta } = gradeQuestion(
-      currentQuestion,
-      studentAnswer,
-      examSpec.correctMarks,
-      examSpec.incorrectMarks,
-      examSpec.numericalIncorrectMarks
-    );
-
-    const nextCounters = {
-      answeredCount: countersRef.current.answeredCount + (result === 'skipped' ? 0 : 1),
-      correctCount: countersRef.current.correctCount + (result === 'correct' ? 1 : 0),
-      incorrectCount: countersRef.current.incorrectCount + (result === 'incorrect' ? 1 : 0),
-      skippedCount: countersRef.current.skippedCount + (result === 'skipped' ? 1 : 0),
-      score: countersRef.current.score + marksDelta,
-      maxScore: countersRef.current.maxScore + examSpec.correctMarks,
-    };
-
-    setSubmitting(true);
-    setErrorMsg('');
-    try {
-      const { updatedProfile } = await recordQuestionAttempt({
-        uid: profileRef.current.uid,
-        sessionId,
-        question: currentQuestion,
-        studentAnswer,
-        result,
-        marksDelta,
-        maxMarksForQuestion: examSpec.correctMarks,
-        timeSpentMs: totalSpent,
-        profile: profileRef.current,
-        sessionCounters: nextCounters,
-      });
-
-      countersRef.current = nextCounters;
-      profileRef.current = updatedProfile;
-      onProfileUpdated(updatedProfile);
-
-      setAnswers((prev) => ({
-        ...prev,
-        [currentQuestion.id]: {
-          ...prev[currentQuestion.id],
-          draft: studentAnswer,
-          submitted: true,
-          result,
-          marksDelta,
-          timeSpentMs: totalSpent,
-          bookmarked: result === 'incorrect' ? true : prev[currentQuestion.id].bookmarked,
-        },
-      }));
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to save your answer.');
-    } finally {
-      setSubmitting(false);
-    }
+  const handleSaveOfflinePack = () => {
+    if (questions.length === 0) return;
+    const total = saveQuestionsToOfflinePack(config.exam, questions);
+    setOfflineSavedLabel(`Saved (${total} cached)`);
+    window.setTimeout(() => setOfflineSavedLabel(''), 2500);
   };
 
-  const handleEndSession = async () => {
+  const handleAskCommunityForQuestion = (q: GeneratedQuestion, studentAns = '') => {
+    if (!onAskInCommunity) return;
+    const optText =
+      q.options.length > 0
+        ? `\n${q.options.map((o, i) => `${String.fromCharCode(65 + i)}) ${o}`).join('\n')}`
+        : '';
+    const extra = studentAns ? `\n\nMy attempt: ${studentAns}` : '';
+    onAskInCommunity({
+      department: getDepartmentForExam(q.exam),
+      category: 'doubt',
+      subject: q.subject,
+      body: `Need help with this ${examSpec.shortName} question (${q.chapter} — ${q.topic}):\n\n${q.prompt}${optText}${extra}`,
+    });
+  };
+
+  const handleCheckSingle = useCallback(
+    async (skip = false) => {
+      if (!currentQuestion || submitting || currentState?.submitted) return;
+      const delta = commitQuestionTime(currentQuestion.id);
+      const totalSpent = (currentState?.timeSpentMs ?? 0) + delta;
+      const studentAnswer = skip ? '' : currentState?.draft ?? '';
+      const { result, marksDelta } = gradeQuestion(
+        currentQuestion,
+        studentAnswer,
+        examSpec.correctMarks,
+        examSpec.incorrectMarks,
+        examSpec.numericalIncorrectMarks
+      );
+
+      const nextCounters = {
+        answeredCount: countersRef.current.answeredCount + (result === 'skipped' ? 0 : 1),
+        correctCount: countersRef.current.correctCount + (result === 'correct' ? 1 : 0),
+        incorrectCount: countersRef.current.incorrectCount + (result === 'incorrect' ? 1 : 0),
+        skippedCount: countersRef.current.skippedCount + (result === 'skipped' ? 1 : 0),
+        score: countersRef.current.score + marksDelta,
+        maxScore: countersRef.current.maxScore + examSpec.correctMarks,
+      };
+
+      setSubmitting(true);
+      setErrorMsg('');
+      try {
+        if (sessionId && navigator.onLine && !config.isOfflinePack) {
+          const { updatedProfile } = await recordQuestionAttempt({
+            uid: profileRef.current.uid,
+            sessionId,
+            question: currentQuestion,
+            studentAnswer,
+            result,
+            marksDelta,
+            maxMarksForQuestion: examSpec.correctMarks,
+            timeSpentMs: totalSpent,
+            profile: profileRef.current,
+            sessionCounters: nextCounters,
+          });
+          profileRef.current = updatedProfile;
+          onProfileUpdated(updatedProfile);
+        }
+
+        countersRef.current = nextCounters;
+
+        setAnswers((prev) => ({
+          ...prev,
+          [currentQuestion.id]: {
+            ...prev[currentQuestion.id],
+            draft: studentAnswer,
+            submitted: true,
+            result,
+            marksDelta,
+            timeSpentMs: totalSpent,
+            bookmarked:
+              result === 'incorrect' && !config.isOfflinePack
+                ? true
+                : prev[currentQuestion.id]?.bookmarked ?? false,
+          },
+        }));
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to save your answer.');
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [
+      config.isOfflinePack,
+      currentQuestion,
+      currentState?.draft,
+      currentState?.submitted,
+      currentState?.timeSpentMs,
+      examSpec.correctMarks,
+      examSpec.incorrectMarks,
+      examSpec.numericalIncorrectMarks,
+      onProfileUpdated,
+      sessionId,
+      submitting,
+    ]
+  );
+
+  const handleEndSession = useCallback(async () => {
     if (isTimed && !sessionCompleted) {
       await finishTimedTest();
       return;
     }
-    if (sessionId && !sessionCompleted) {
+    if (sessionId && !sessionCompleted && navigator.onLine && !config.isOfflinePack) {
       try {
         await finalizePracticeSession(profileRef.current.uid, sessionId, countersRef.current);
       } catch {
         // Proceed to summary even if already finalized
       }
     }
+    if (shouldAutoSave) clearSavedSession(profileRef.current.uid);
     setSessionCompleted(true);
-  };
+  }, [config.isOfflinePack, finishTimedTest, isTimed, sessionCompleted, sessionId, shouldAutoSave]);
+
+  // Keyboard shortcuts: A/B/C/D select option, H toggles hint, Enter checks/moves next
+  useEffect(() => {
+    if (loadingInitial || sessionCompleted || !currentQuestion) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (
+        currentQuestion.questionType === 'mcq' &&
+        (key === 'a' || key === 'b' || key === 'c' || key === 'd') &&
+        (isTimed || !currentState?.submitted)
+      ) {
+        const optionIdx = key.charCodeAt(0) - 97;
+        const opt = currentQuestion.options[optionIdx];
+        if (opt !== undefined) {
+          e.preventDefault();
+          handleSetDraft(opt);
+        }
+        return;
+      }
+
+      if (key === 'h' && !currentState?.submitted) {
+        e.preventDefault();
+        setShowHint((h) => !h);
+        return;
+      }
+
+      if (key === 'enter') {
+        e.preventDefault();
+        if (!isTimed && !currentState?.submitted) {
+          if ((currentState?.draft ?? '').trim() && !submitting) {
+            void handleCheckSingle(false);
+          }
+        } else if (currentIdx < questions.length - 1) {
+          navigateTo(currentIdx + 1);
+        } else if (!loadingMore) {
+          void handleEndSession();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    currentIdx,
+    currentQuestion,
+    currentState?.draft,
+    currentState?.submitted,
+    handleCheckSingle,
+    handleEndSession,
+    handleSetDraft,
+    isTimed,
+    loadingInitial,
+    loadingMore,
+    navigateTo,
+    questions.length,
+    sessionCompleted,
+    submitting,
+  ]);
 
   const handleAskMentor = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -521,9 +773,7 @@ export function PracticeArenaView({
           <div className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
             <Loader2 className="w-4 h-4 animate-spin text-blue-700" />
             <span>
-              {config.sourceMix === 'pyq'
-                ? `Searching ${examSpec.name} archives & assembling questions...`
-                : `Preparing ${examSpec.name} practice set...`}
+              Preparing your first {examSpec.shortName} questions — remaining load in background...
             </span>
           </div>
           <div className="h-4 w-1/3 bg-slate-100 rounded skeleton-pulse" />
@@ -579,7 +829,13 @@ export function PracticeArenaView({
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="bg-white border border-slate-200 rounded-xl p-8">
           <p className="text-xs text-slate-500 mb-1">
-            {examSpec.name} · Session summary · {formatClock(elapsedSeconds)} elapsed
+            {examSpec.name} ·{' '}
+            {config.isMistakeRetry
+              ? 'Mistake Retry'
+              : config.isOfflinePack
+              ? 'Offline Pack'
+              : 'Session summary'}{' '}
+            · {formatClock(elapsedSeconds)} elapsed
           </p>
           <h1 className="font-display text-2xl font-bold text-slate-900">
             Practice complete
@@ -662,13 +918,17 @@ export function PracticeArenaView({
                       )}
                     </span>
                   </div>
-                  <p className="text-sm text-slate-900 leading-relaxed">{q.prompt}</p>
+                  <p className="text-sm text-slate-900 leading-relaxed">
+                    <MathText text={q.prompt} />
+                  </p>
                   <p className="text-xs text-slate-600 font-mono">
-                    Correct: {q.correctAnswer}
+                    Correct: <MathText text={q.correctAnswer} />
                     {q.unit ? ` ${q.unit}` : ''}
                     {st?.draft ? `  ·  Yours: ${st.draft}` : ''}
                   </p>
-                  <p className="text-xs text-slate-600 leading-relaxed pt-1">{q.explanation}</p>
+                  <p className="text-xs text-slate-600 leading-relaxed pt-1">
+                    <MathText text={q.explanation} />
+                  </p>
                 </div>
               );
             })}
@@ -678,14 +938,17 @@ export function PracticeArenaView({
     );
   }
 
-  const modeLabel =
-    config.mode === 'timed'
-      ? 'Timed Test'
-      : config.mode === 'endless'
-      ? 'Endless Stream'
-      : config.mode === 'targeted'
-      ? 'Weak-Area Drill'
-      : 'Chapter Practice';
+  const modeLabel = config.isMistakeRetry
+    ? 'Mistake Retry'
+    : config.isOfflinePack
+    ? 'Offline Pack'
+    : config.mode === 'timed'
+    ? 'Timed Test'
+    : config.mode === 'endless'
+    ? 'Endless Stream'
+    : config.mode === 'targeted'
+    ? 'Weak-Area Drill'
+    : 'Chapter Practice';
 
   return (
     <div className="max-w-6xl mx-auto space-y-5">
@@ -700,12 +963,25 @@ export function PracticeArenaView({
             Exit
           </button>
           <span className="text-slate-300">|</span>
-          <p className="text-sm font-medium text-slate-900 truncate">
-            {examSpec.shortName} · {modeLabel}
+          <p className="text-sm font-medium text-slate-900 truncate flex items-center gap-2">
+            {config.isOfflinePack && <WifiOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
+            <span>
+              {examSpec.shortName} · {modeLabel}
+            </span>
           </p>
         </div>
 
-        <div className="flex items-center gap-4 shrink-0">
+        <div className="flex items-center gap-3 shrink-0">
+          {!config.isOfflinePack && (
+            <button
+              type="button"
+              onClick={handleSaveOfflinePack}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {offlineSavedLabel || 'Save offline'}
+            </button>
+          )}
           <div className="flex items-center gap-1.5 font-mono text-sm font-semibold tabular-nums text-slate-800">
             <Timer className="w-4 h-4 text-slate-500" />
             {isTimed ? formatClock(remainingSeconds) : formatClock(elapsedSeconds)}
@@ -746,12 +1022,27 @@ export function PracticeArenaView({
                 <span>
                   Question <strong className="font-mono text-slate-900">{currentIdx + 1}</strong>
                   {!isEndless && (
-                    <span className="font-mono"> / {config.targetCount}</span>
+                    <span className="font-mono">
+                      {' '}
+                      / {isPreset ? questions.length : config.targetCount}
+                    </span>
                   )}
                   {' · '}
                   {currentQuestion.subject} · {currentQuestion.chapter} · {currentQuestion.topic}
                 </span>
                 <div className="flex items-center gap-3 shrink-0">
+                  {onAskInCommunity && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleAskCommunityForQuestion(currentQuestion, currentState?.draft ?? '')
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-blue-700 transition-colors"
+                    >
+                      <MessageSquarePlus className="w-3.5 h-3.5" />
+                      Ask
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleToggleFlag}
@@ -789,9 +1080,9 @@ export function PracticeArenaView({
               </p>
 
               {/* Question Prompt */}
-              <p className="text-base sm:text-[17px] text-slate-900 leading-[1.68] whitespace-pre-wrap">
-                {currentQuestion.prompt}
-              </p>
+              <div className="text-base sm:text-[17px] text-slate-900 leading-[1.68] whitespace-pre-wrap">
+                <MathText text={currentQuestion.prompt} />
+              </div>
 
               {/* Answer Input */}
               {currentQuestion.questionType === 'mcq' ? (
@@ -827,7 +1118,9 @@ export function PracticeArenaView({
                         <span className="font-mono text-xs font-semibold w-6 h-6 rounded border border-current/25 flex items-center justify-center shrink-0 mt-0.5">
                           {letter}
                         </span>
-                        <span className="text-sm sm:text-[15px] leading-relaxed flex-1">{opt}</span>
+                        <span className="text-sm sm:text-[15px] leading-relaxed flex-1">
+                          <MathText text={opt} />
+                        </span>
                       </button>
                     );
                   })}
@@ -879,11 +1172,12 @@ export function PracticeArenaView({
                   >
                     <HelpCircle className="w-3.5 h-3.5" />
                     {showHint ? 'Hide hint' : 'Show hint'}
+                    <span className="text-[11px] font-mono text-slate-400">(H)</span>
                   </button>
                   {showHint && (
-                    <p className="mt-2 p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed">
-                      {currentQuestion.hint}
-                    </p>
+                    <div className="mt-2 p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed">
+                      <MathText text={currentQuestion.hint} />
+                    </div>
                   )}
                 </div>
               )}
@@ -949,6 +1243,14 @@ export function PracticeArenaView({
                 </div>
               </div>
 
+              {/* Subtle keyboard shortcut line */}
+              <p className="hidden sm:block text-[11px] text-slate-400">
+                Shortcuts: <span className="font-mono">A–D</span> pick option ·{' '}
+                <span className="font-mono">H</span> hint ·{' '}
+                <span className="font-mono">Enter</span> check / next
+                {shouldAutoSave ? ' · Progress auto-saves' : ''}
+              </p>
+
               {/* Instant Solution Panel */}
               {!isTimed && currentState?.submitted && (
                 <div className="pt-5 border-t border-slate-200 space-y-4">
@@ -970,22 +1272,41 @@ export function PracticeArenaView({
                       {currentState.result === 'correct'
                         ? 'Correct'
                         : currentState.result === 'incorrect'
-                        ? 'Incorrect — saved to notebook'
+                        ? config.isOfflinePack
+                          ? 'Incorrect'
+                          : 'Incorrect — saved to notebook'
                         : 'Skipped'}
                       <span className="font-mono text-xs tabular-nums ml-1">
                         ({(currentState.marksDelta ?? 0) > 0 ? `+${currentState.marksDelta}` : currentState.marksDelta} marks)
                       </span>
                     </div>
 
-                    <span className="font-mono text-xs text-slate-600">
-                      Answer: {currentQuestion.correctAnswer}
-                      {currentQuestion.unit ? ` ${currentQuestion.unit}` : ''}
-                    </span>
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono text-xs text-slate-600">
+                        Answer: <MathText text={currentQuestion.correctAnswer} />
+                        {currentQuestion.unit ? ` ${currentQuestion.unit}` : ''}
+                      </span>
+                      {onAskInCommunity && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleAskCommunityForQuestion(
+                              currentQuestion,
+                              currentState?.draft ?? ''
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
+                        >
+                          <MessageSquarePlus className="w-3.5 h-3.5" />
+                          Ask in Community
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
-                    {currentQuestion.explanation}
-                  </p>
+                  <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
+                    <MathText text={currentQuestion.explanation} />
+                  </div>
 
                   {currentQuestion.citationUrl && (
                     <a
@@ -1026,7 +1347,7 @@ export function PracticeArenaView({
                     {mentorError && <p className="text-xs text-red-700">{mentorError}</p>}
                     {mentorReply && (
                       <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
-                        {mentorReply}
+                        <MathText text={mentorReply} />
                       </div>
                     )}
                   </div>

@@ -7,9 +7,16 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
-import type { ExamId, FeedbackCategory, FeedbackReport, UserProfile } from '../types/exam';
+import type {
+  ExamId,
+  FeedbackCategory,
+  FeedbackReport,
+  FeedbackStatus,
+  UserProfile,
+} from '../types/exam';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 export async function createFeedbackReport(params: {
@@ -82,6 +89,40 @@ export async function fetchMyFeedbackReports(uid: string): Promise<FeedbackRepor
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function fetchAllFeedbackReportsAdmin(): Promise<FeedbackReport[]> {
+  const path = 'feedbackReports';
+  try {
+    const snap = await getDocs(query(collection(db, 'feedbackReports'), limit(100)));
+    const rows = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<FeedbackReport, 'id'>),
+    }));
+    return rows.sort((a, b) => {
+      const aSec = a.createdAt?.seconds ?? (a.createdAt?.toDate ? a.createdAt.toDate().getTime() / 1000 : 0);
+      const bSec = b.createdAt?.seconds ?? (b.createdAt?.toDate ? b.createdAt.toDate().getTime() / 1000 : 0);
+      return bSec - aSec;
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function updateFeedbackReportAdmin(
+  reportId: string,
+  status: FeedbackStatus,
+  adminReply: string
+): Promise<void> {
+  const path = `feedbackReports/${reportId}`;
+  try {
+    await updateDoc(doc(db, 'feedbackReports', reportId), {
+      status,
+      adminReply: adminReply.trim().slice(0, 1000),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 

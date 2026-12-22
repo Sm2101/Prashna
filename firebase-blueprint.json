@@ -540,6 +540,17 @@
         "replyCount": {
           "type": "number"
         },
+        "upvoteCount": {
+          "type": "number"
+        },
+        "upvoterUids": {
+          "type": "array",
+          "description": "Up to 300 student UIDs who upvoted this post."
+        },
+        "bestReplyId": {
+          "type": "string",
+          "maxLength": 128
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -614,6 +625,16 @@
         "mediaName": {
           "type": "string",
           "maxLength": 120
+        },
+        "upvoteCount": {
+          "type": "number"
+        },
+        "upvoterUids": {
+          "type": "array",
+          "description": "Up to 300 student UIDs who upvoted this reply."
+        },
+        "isBestSolution": {
+          "type": "boolean"
         },
         "createdAt": {
           "type": "string",
@@ -726,6 +747,20 @@
         "xp": {
           "type": "number"
         },
+        "weekKey": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[0-9]{4}-W[0-9]{2}$"
+        },
+        "weeklyAttempted": {
+          "type": "number"
+        },
+        "weeklyCorrect": {
+          "type": "number"
+        },
+        "weeklyXp": {
+          "type": "number"
+        },
         "lastActiveDate": {
           "type": "string",
           "minLength": 10,
@@ -789,6 +824,10 @@
           "type": "string",
           "enum": ["open", "reviewed", "resolved"]
         },
+        "adminReply": {
+          "type": "string",
+          "maxLength": 1000
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -802,6 +841,69 @@
         "subject",
         "message",
         "status",
+        "createdAt"
+      ]
+    },
+    "CommunityReport": {
+      "title": "Community Moderation Report",
+      "description": "Student report flagging a community post or reply for review by the owner admin.",
+      "type": "object",
+      "properties": {
+        "reporterUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reporterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["post", "reply"]
+        },
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "replyId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "department": {
+          "type": "string",
+          "enum": ["jee", "neet", "cbse_12", "cbse_10", "cuet"]
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["spam", "incorrect", "abusive", "other"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "excerpt": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "reporterUid",
+        "reporterName",
+        "targetType",
+        "postId",
+        "replyId",
+        "department",
+        "reason",
+        "note",
+        "excerpt",
         "createdAt"
       ]
     }
@@ -845,7 +947,11 @@
     },
     "/feedbackReports/{reportId}": {
       "schema": { "$ref": "#/entities/FeedbackReport" },
-      "description": "Private student feedback and bug/issue reports scoped strictly to the submitting author."
+      "description": "Private student feedback and bug/issue reports scoped to submitting author and owner admin."
+    },
+    "/communityReports/{reportId}": {
+      "schema": { "$ref": "#/entities/CommunityReport" },
+      "description": "Community moderation reports created by students and reviewed exclusively by the owner admin."
     }
   }
 }

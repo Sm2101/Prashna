@@ -1,6 +1,15 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, Compass, Infinity as InfinityIcon, Target, Timer } from 'lucide-react';
+import {
+  ArrowRight,
+  Compass,
+  Infinity as InfinityIcon,
+  Target,
+  Timer,
+  Trash2,
+  WifiOff,
+} from 'lucide-react';
 import { EXAM_LIST, getExamSpec } from '../data/examCatalog';
+import { clearOfflinePack, getOfflinePack } from '../lib/offlinePack';
 import type {
   DifficultyLevel,
   ExamId,
@@ -36,8 +45,14 @@ export function PracticeHubView({
   const [durationMinutes, setDurationMinutes] = useState(25);
   const [seedQuery, setSeedQuery] = useState('');
   const [error, setError] = useState('');
+  const [offlineTick, setOfflineTick] = useState(0);
 
   const examSpec = getExamSpec(exam);
+  const offlineQuestions = useMemo(
+    () => getOfflinePack(exam),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [exam, offlineTick]
+  );
 
   const selectedSubjectObj = useMemo(
     () => examSpec.subjects.find((s) => s.name === subject) ?? null,
@@ -140,6 +155,62 @@ export function PracticeHubView({
           Configure exam, mode, question format (MCQ or numerical), source mix, and syllabus focus.
         </p>
       </div>
+
+      {/* Offline Question Pack quick launch */}
+      {offlineQuestions.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+              <WifiOff className="w-4 h-4 text-amber-700" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-slate-900">
+                Offline Question Pack · {examSpec.shortName}
+              </p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                <span className="font-mono tabular-nums">{offlineQuestions.length}</span> cached{' '}
+                {offlineQuestions.length === 1 ? 'question' : 'questions'} ready on this device — practice anytime with zero wait or internet.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                clearOfflinePack(exam);
+                setOfflineTick((t) => t + 1);
+              }}
+              aria-label="Clear offline pack"
+              className="p-2 text-slate-500 hover:text-red-700 border border-slate-200 rounded-lg transition-colors"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onStartSession({
+                  exam,
+                  mode: 'chapter',
+                  questionType: 'mixed',
+                  sourceMix: 'all',
+                  difficulty: 'exam',
+                  subject: '',
+                  chapter: '',
+                  topic: '',
+                  targetCount: offlineQuestions.length,
+                  durationMinutes: Math.max(5, offlineQuestions.length * 2),
+                  presetQuestions: offlineQuestions.slice(0, 20),
+                  isOfflinePack: true,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
+            >
+              Launch offline
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <form onSubmit={handleLaunch} className="space-y-6">
         {/* Exam Selector */}

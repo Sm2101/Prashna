@@ -1,20 +1,25 @@
+import { useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   BookOpen,
   BookOpenText,
+  Calendar,
   CheckCircle2,
   Compass,
   Flame,
   Infinity as InfinityIcon,
   Moon,
   MoonStar,
+  Play,
   Sun,
   Target,
   Timer,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import { getExamSpec } from '../data/examCatalog';
+import { clearSavedSession, loadSavedSession } from '../lib/resumeSession';
 import type {
   ExamId,
   PracticeConfig,
@@ -41,6 +46,27 @@ function getTodayIso(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function getExamDateKey(exam: ExamId): string {
+  return `prashna_exam_date_${exam}`;
+}
+
+function readStoredExamDate(exam: ExamId): string {
+  try {
+    return window.localStorage.getItem(getExamDateKey(exam)) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function daysUntil(isoDate: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const target = new Date(y, m - 1, d).getTime();
+  return Math.round((target - today) / 86400000);
+}
+
 export function DashboardView({
   profile,
   topicStats,
@@ -64,6 +90,28 @@ export function DashboardView({
   const examStats = topicStats.filter((t) => t.exam === profile.activeExam);
   const weakTopics = examStats.filter((t) => t.status === 'weak').slice(0, 5);
   const recentSessions = sessions.slice(0, 5);
+
+  const [examDates, setExamDates] = useState<Partial<Record<ExamId, string>>>(() => ({
+    [profile.activeExam]: readStoredExamDate(profile.activeExam),
+  }));
+  const [resumeDismissed, setResumeDismissed] = useState(false);
+
+  const storedExamDate = examDates[profile.activeExam] ?? readStoredExamDate(profile.activeExam);
+  const examDaysLeft = daysUntil(storedExamDate);
+  const savedSession = !resumeDismissed ? loadSavedSession(profile.uid) : null;
+
+  const handleExamDateChange = (nextDate: string) => {
+    setExamDates((prev) => ({ ...prev, [profile.activeExam]: nextDate }));
+    try {
+      if (nextDate) {
+        window.localStorage.setItem(getExamDateKey(profile.activeExam), nextDate);
+      } else {
+        window.localStorage.removeItem(getExamDateKey(profile.activeExam));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const todayCount = profile.lastActiveDate === getTodayIso() ? profile.todayCount : 0;
   const goalPct = Math.min(100, Math.round((todayCount / Math.max(1, profile.dailyGoal)) * 100));
@@ -129,6 +177,82 @@ export function DashboardView({
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
+      </div>
+
+      {/* Resume Unfinished Session Banner */}
+      {savedSession && (
+        <div className="bg-white border border-blue-200 rounded-xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-blue-700">Unfinished session saved</p>
+            <p className="text-sm font-semibold text-slate-900 mt-0.5 truncate">
+              {getExamSpec(savedSession.config.exam).shortName} · Question{' '}
+              {savedSession.currentIdx + 1} of {savedSession.questions.length}
+            </p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Your answers and timer were auto-saved on this device.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                clearSavedSession(profile.uid);
+                setResumeDismissed(true);
+              }}
+              aria-label="Discard saved session"
+              className="p-2 text-slate-500 hover:text-red-700 border border-slate-200 rounded-lg transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onQuickLaunch({
+                  ...savedSession.config,
+                  resumeSession: true,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Play className="w-3.5 h-3.5" />
+              Resume session
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Exam Countdown Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center shrink-0">
+            <Calendar className="w-4 h-4 text-blue-700" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-500">
+              {examSpec.shortName} Exam Countdown
+            </p>
+            <p className="font-display text-base font-bold text-slate-900">
+              {examDaysLeft === null
+                ? 'Set your target exam date'
+                : examDaysLeft > 0
+                ? `${examDaysLeft} ${examDaysLeft === 1 ? 'day' : 'days'} remaining`
+                : examDaysLeft === 0
+                ? 'Exam day is today — stay calm!'
+                : `${Math.abs(examDaysLeft)} ${Math.abs(examDaysLeft) === 1 ? 'day' : 'days'} since target date`}
+            </p>
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-slate-500 shrink-0">
+          <span>Target date</span>
+          <input
+            type="date"
+            value={storedExamDate}
+            onChange={(e) => handleExamDateChange(e.target.value)}
+            aria-label={`Target exam date for ${examSpec.shortName}`}
+            className="px-3 py-1.5 text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+          />
+        </label>
       </div>
 
       {/* KPI Summary Strip */}

@@ -3,20 +3,38 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Flag,
   HelpCircle,
   Loader2,
   MessageSquarePlus,
   Search,
   Send,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { EXAM_LIST, getExamSpec } from '../data/examCatalog';
+import { DEPARTMENT_CATALOG, EXAM_LIST, getExamSpec } from '../data/examCatalog';
+import { isAdminUser } from '../lib/admin';
+import {
+  deleteCommunityPostAdmin,
+  deleteCommunityReplyAdmin,
+  deleteCommunityReportAdmin,
+  fetchCommunityReportsAdmin,
+} from '../lib/communityDb';
 import {
   createFeedbackReport,
   deleteFeedbackReport,
+  fetchAllFeedbackReportsAdmin,
   fetchMyFeedbackReports,
+  updateFeedbackReportAdmin,
 } from '../lib/feedbackDb';
-import type { ExamId, FeedbackCategory, FeedbackReport, UserProfile } from '../types/exam';
+import type {
+  CommunityReport,
+  ExamId,
+  FeedbackCategory,
+  FeedbackReport,
+  FeedbackStatus,
+  UserProfile,
+} from '../types/exam';
 
 interface HelpViewProps {
   profile: UserProfile;
@@ -33,16 +51,30 @@ const FAQ_ITEMS: FaqItem[] = [
   {
     id: 'slow_start',
     category: 'Practice & Speed',
-    question: 'Why does starting a practice session take a few seconds after choosing settings?',
+    question: 'How does near-instant practice start work?',
     answer:
-      'When you choose "All" or "PYQ" sources, the server runs two steps in sequence before showing your first question: (1) a live web search across official NTA, IIT, and CBSE portals for grounded paper patterns, and (2) generating the full batch of questions with options, hints, and step-by-step solutions. On free hosting, the very first request after 15 minutes of inactivity can also take an extra 20–40 seconds while the server wakes up. Tip: Choosing "Generated only" skips the web-search pass and loads noticeably faster.',
+      'When you launch a session, Prashna grabs your first 2 questions immediately without waiting for the full web-search pass, then quietly prefetches the rest of your set in the background while you solve Question 1.',
+  },
+  {
+    id: 'shortcuts_resume',
+    category: 'Practice & Speed',
+    question: 'What keyboard shortcuts are available in the Practice Arena?',
+    answer:
+      'On MCQs, press A, B, C, or D to select an option. Press H to toggle the hint, and Enter to check your answer or jump to the next question. Unfinished sessions auto-save on this device so you can resume right from the Overview tab.',
+  },
+  {
+    id: 'offline_pack',
+    category: 'Practice & Speed',
+    question: 'Can I practice when my internet drops?',
+    answer:
+      'Yes. Questions you load during practice are automatically cached per exam inside your Offline Question Pack (you can also tap "Save offline" in the Practice Arena). Launch them anytime from the Practice tab with zero internet.',
   },
   {
     id: 'wrong_question',
     category: 'Practice & Speed',
     question: 'I found a typo, ambiguous option, or wrong answer key in a question. What should I do?',
     answer:
-      'Submit a report using the "Question error" category in the Feedback & Report form on this page. Include the exam, chapter, and a short line describing what looked wrong so it can be reviewed and fixed.',
+      'Submit a report using the "Question / Answer error" category in the form on this page. Include the exam, chapter, and a short note describing what looked wrong so it can be reviewed and answered directly.',
   },
   {
     id: 'theme_switch',
@@ -56,63 +88,35 @@ const FAQ_ITEMS: FaqItem[] = [
     category: 'Themes & App',
     question: 'How do I install Prashna as an app on Android, iPhone, or Desktop?',
     answer:
-      'Click "Install app" right above "Sign out" in the sidebar (or next to "Sign in" on the home page). On Chrome/Edge it installs in one tap; on iPhone Safari tap Share → Add to Home Screen. It opens full-screen without a browser bar.',
-  },
-  {
-    id: 'pwa_updates',
-    category: 'Themes & App',
-    question: 'Do I need to reinstall the app when new features or fixes are added?',
-    answer:
-      'No. Prashna updates automatically in the background whenever a new version goes live. Both the website and your installed phone app stay on the same version and share your same Google account.',
+      'Click "Install app" right above "Sign out" in the sidebar (or next to "Sign in" on the home page). On Chrome/Edge it installs in one tap; on iPhone Safari tap Share → Add to Home Screen.',
   },
   {
     id: 'leaderboard_xp',
     category: 'Leaderboard & Streaks',
-    question: 'How is Leaderboard XP calculated?',
+    question: 'How do the Weekly Leaderboard and Milestone Badges work?',
     answer:
-      'Your XP is calculated transparently as: (Correct answers × 10) + (Total attempted × 2) + (Longest streak × 15). You can toggle between your active exam department and All-India rankings, or sort by Streak, Accuracy, and Solved count.',
-  },
-  {
-    id: 'streak_reset',
-    category: 'Leaderboard & Streaks',
-    question: 'How do study streaks and daily goals work?',
-    answer:
-      'Your daily goal resets at midnight local time. Answering at least one question each day keeps your streak alive; missing a full calendar day resets your current streak while your best streak stays saved.',
+      'Weekly rankings reset automatically every Monday (ISO week) and count +10 XP per correct answer and +2 per attempted question. All-Time rankings also add +15 XP per best streak day. Milestones like Quarter Century, Century Club, 7-Day Streak, and Sharp Shooter unlock automatically.',
   },
   {
     id: 'community_dept',
     category: 'Community & Exams',
-    question: 'Why do I only see posts from my own exam department in Community?',
+    question: 'How do upvotes, Best Solution badges, and reports work in Community?',
     answer:
-      'Community feeds are separated by department (JEE Main & Advanced share JEE; NEET, CBSE 12, CBSE 10, and CUET each have their own room) so discussions stay relevant. Switch your "Active exam" in the sidebar anytime to enter that department.',
+      'You can upvote helpful doubts and replies, mark one reply as "Best Solution" on your own doubts, and tap the flag icon to report spam or incorrect answers. Use "Ask in Community" inside Practice or Notebook to share a question in one tap.',
   },
   {
-    id: 'community_media',
+    id: 'math_formatting',
     category: 'Community & Exams',
-    question: 'What images or audio can I attach in Community posts and replies?',
+    question: 'Can I write math formulas in Community posts and replies?',
     answer:
-      'You can attach compressed photos (JPG, PNG, WebP) and short audio clips or live voice notes (up to ~45 seconds). Large images are automatically resized before upload so the feed stays fast on mobile data.',
-  },
-  {
-    id: 'switch_exam',
-    category: 'Community & Exams',
-    question: 'Will switching my Active Exam erase my previous exam history?',
-    answer:
-      'No. Your sessions, topic mastery, wrong-answer notebook, and streaks remain safely synced to your Google account across all exams.',
+      'Yes! Wrap formulas in single dollar signs like $\\frac{a}{b}$, $x^2$, or $\\sqrt{3}$ and Prashna renders them cleanly with KaTeX math typography.',
   },
   {
     id: 'sync_devices',
     category: 'Account & Privacy',
     question: 'Can I stay signed in on both my phone and laptop at the same time?',
     answer:
-      'Yes. Sign in with the same Google account on both devices — your progress, notebook, Community posts, and Leaderboard standing sync automatically. Your email address is never shown publicly in Community or Leaderboard.',
-  },
-  {
-    id: 'pyq_official',
-    category: 'Practice & Speed',
-    question: 'Are PYQ links checked against official NTA, IIT, and CBSE websites?',
-    answer:
-      'Yes. The PYQ Archive and PYQ practice mode search live web sources and cite official portals like jeemain.nta.nic.in, jeeadv.ac.in, neet.nta.nic.in, cbseacademic.nic.in, and cuetug.nta.nic.in whenever available.',
+      'Yes. Sign in with the same Google account on both devices — your progress, notebook, Community posts, and Leaderboard standing sync automatically. Your email address is never shown publicly.',
   },
 ];
 
@@ -128,7 +132,13 @@ const CATEGORY_LABEL_MAP = new Map<FeedbackCategory, string>(
   CATEGORY_OPTIONS.map((c) => [c.id, c.label])
 );
 
-function formatReportDate(report: FeedbackReport): string {
+const STATUS_STYLES: Record<FeedbackStatus, string> = {
+  open: 'bg-amber-50 text-amber-800 border-amber-200',
+  reviewed: 'bg-blue-50 text-blue-700 border-blue-200',
+  resolved: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+};
+
+function formatReportDate(report: { createdAt?: { toDate?: () => Date; seconds?: number } }): string {
   const dt = report.createdAt?.toDate
     ? report.createdAt.toDate()
     : report.createdAt?.seconds
@@ -139,6 +149,9 @@ function formatReportDate(report: FeedbackReport): string {
 }
 
 export function HelpView({ profile }: HelpViewProps) {
+  const isAdmin = isAdminUser(profile.email);
+  const [adminTab, setAdminTab] = useState<'feedback' | 'community'>('feedback');
+
   const [faqQuery, setFaqQuery] = useState('');
   const [openFaqId, setOpenFaqId] = useState<string>('slow_start');
 
@@ -155,6 +168,15 @@ export function HelpView({ profile }: HelpViewProps) {
   const [reportsError, setReportsError] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  // Admin inbox state (only loaded when isAdmin === true)
+  const [adminFeedback, setAdminFeedback] = useState<FeedbackReport[]>([]);
+  const [adminCommunityReports, setAdminCommunityReports] = useState<CommunityReport[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState('');
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [statusDrafts, setStatusDrafts] = useState<Record<string, FeedbackStatus>>({});
+  const [adminSavingId, setAdminSavingId] = useState<string | null>(null);
+
   const loadReports = useCallback(async () => {
     setReportsLoading(true);
     setReportsError('');
@@ -170,9 +192,38 @@ export function HelpView({ profile }: HelpViewProps) {
     }
   }, [profile.uid]);
 
+  const loadAdminInbox = useCallback(async () => {
+    if (!isAdmin) return;
+    setAdminLoading(true);
+    setAdminError('');
+    try {
+      const [allFb, allCr] = await Promise.all([
+        fetchAllFeedbackReportsAdmin(),
+        fetchCommunityReportsAdmin(),
+      ]);
+      setAdminFeedback(allFb);
+      setAdminCommunityReports(allCr as CommunityReport[]);
+      const nextReplies: Record<string, string> = {};
+      const nextStatuses: Record<string, FeedbackStatus> = {};
+      for (const r of allFb) {
+        nextReplies[r.id] = r.adminReply ?? '';
+        nextStatuses[r.id] = r.status;
+      }
+      setReplyDrafts(nextReplies);
+      setStatusDrafts(nextStatuses);
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : 'Could not load Admin Inbox.');
+    } finally {
+      setAdminLoading(false);
+    }
+  }, [isAdmin]);
+
   useEffect(() => {
     void loadReports();
-  }, [loadReports]);
+    if (isAdmin) {
+      void loadAdminInbox();
+    }
+  }, [isAdmin, loadAdminInbox, loadReports]);
 
   const filteredFaqs = useMemo(() => {
     const q = faqQuery.trim().toLowerCase();
@@ -199,6 +250,11 @@ export function HelpView({ profile }: HelpViewProps) {
         message,
       });
       setReports((prev) => [created, ...prev]);
+      if (isAdmin) {
+        setAdminFeedback((prev) => [created, ...prev]);
+        setReplyDrafts((prev) => ({ ...prev, [created.id]: '' }));
+        setStatusDrafts((prev) => ({ ...prev, [created.id]: 'open' }));
+      }
       setSubject('');
       setMessage('');
       setSubmitSuccess('Thanks! Your report has been saved and will appear below.');
@@ -216,12 +272,68 @@ export function HelpView({ profile }: HelpViewProps) {
     try {
       await deleteFeedbackReport(reportId);
       setReports((prev) => prev.filter((r) => r.id !== reportId));
+      if (isAdmin) {
+        setAdminFeedback((prev) => prev.filter((r) => r.id !== reportId));
+      }
     } catch (err) {
-      setReportsError(
-        err instanceof Error ? err.message : 'Could not delete report.'
-      );
+      setReportsError(err instanceof Error ? err.message : 'Could not delete report.');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleAdminSaveFeedback = async (report: FeedbackReport) => {
+    setAdminSavingId(report.id);
+    setAdminError('');
+    const nextStatus = statusDrafts[report.id] ?? report.status;
+    const nextReply = replyDrafts[report.id] ?? '';
+    try {
+      await updateFeedbackReportAdmin(report.id, nextStatus, nextReply);
+      setAdminFeedback((prev) =>
+        prev.map((r) =>
+          r.id === report.id ? { ...r, status: nextStatus, adminReply: nextReply.trim() } : r
+        )
+      );
+      setReports((prev) =>
+        prev.map((r) =>
+          r.id === report.id ? { ...r, status: nextStatus, adminReply: nextReply.trim() } : r
+        )
+      );
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : 'Could not update feedback report.');
+    } finally {
+      setAdminSavingId(null);
+    }
+  };
+
+  const handleAdminDismissCommunityReport = async (reportId: string) => {
+    setAdminSavingId(reportId);
+    setAdminError('');
+    try {
+      await deleteCommunityReportAdmin(reportId);
+      setAdminCommunityReports((prev) => prev.filter((r) => r.id !== reportId));
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : 'Could not dismiss report.');
+    } finally {
+      setAdminSavingId(null);
+    }
+  };
+
+  const handleAdminDeleteReportedContent = async (report: CommunityReport) => {
+    setAdminSavingId(report.id);
+    setAdminError('');
+    try {
+      if (report.targetType === 'reply' && report.replyId) {
+        await deleteCommunityReplyAdmin(report.postId, report.replyId);
+      } else {
+        await deleteCommunityPostAdmin(report.postId);
+      }
+      await deleteCommunityReportAdmin(report.id);
+      setAdminCommunityReports((prev) => prev.filter((r) => r.id !== report.id));
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : 'Could not remove reported content.');
+    } finally {
+      setAdminSavingId(null);
     }
   };
 
@@ -237,6 +349,174 @@ export function HelpView({ profile }: HelpViewProps) {
           feature ideas.
         </p>
       </div>
+
+      {/* Admin Inbox — ONLY visible to owner admin email */}
+      {isAdmin && (
+        <section className="bg-white border border-blue-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Admin Inbox
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Visible only to your account — review feedback &amp; flagged community content
+                </p>
+              </div>
+            </div>
+
+            <div className="inline-flex p-1 bg-slate-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setAdminTab('feedback')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  adminTab === 'feedback'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Feedback ({adminFeedback.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminTab('community')}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  adminTab === 'community'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Flagged Posts ({adminCommunityReports.length})
+              </button>
+            </div>
+          </div>
+
+          {adminError && (
+            <p role="alert" className="px-5 py-3 text-xs text-red-700 bg-red-50 border-b border-red-200">
+              {adminError}
+            </p>
+          )}
+
+          {adminLoading ? (
+            <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin text-blue-700" />
+              <span>Loading inbox...</span>
+            </div>
+          ) : adminTab === 'feedback' ? (
+            adminFeedback.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">No student feedback reports yet.</div>
+            ) : (
+              <div className="divide-y divide-slate-200">
+                {adminFeedback.map((r) => (
+                  <div key={r.id} className="p-5 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs text-slate-500">
+                          <strong className="text-slate-800">{r.authorName}</strong> ·{' '}
+                          {CATEGORY_LABEL_MAP.get(r.category) ?? r.category} ·{' '}
+                          {getExamSpec(r.exam).shortName} · {formatReportDate(r)}
+                        </p>
+                        <p className="text-sm font-semibold text-slate-900 mt-0.5">{r.subject}</p>
+                        <p className="text-xs text-slate-600 mt-1 whitespace-pre-wrap">{r.message}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(r.id)}
+                        aria-label="Delete feedback report"
+                        className="p-1.5 text-slate-400 hover:text-red-700 rounded-md"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <select
+                        value={statusDrafts[r.id] ?? r.status}
+                        onChange={(e) =>
+                          setStatusDrafts((prev) => ({
+                            ...prev,
+                            [r.id]: e.target.value as FeedbackStatus,
+                          }))
+                        }
+                        className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg sm:w-36"
+                      >
+                        <option value="open">Open</option>
+                        <option value="reviewed">Reviewed</option>
+                        <option value="resolved">Resolved</option>
+                      </select>
+                      <input
+                        type="text"
+                        maxLength={1000}
+                        value={replyDrafts[r.id] ?? ''}
+                        onChange={(e) =>
+                          setReplyDrafts((prev) => ({ ...prev, [r.id]: e.target.value }))
+                        }
+                        placeholder="Write a reply visible to the student..."
+                        className="flex-1 px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg"
+                      />
+                      <button
+                        type="button"
+                        disabled={adminSavingId === r.id}
+                        onClick={() => void handleAdminSaveFeedback(r)}
+                        className="px-4 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg whitespace-nowrap"
+                      >
+                        {adminSavingId === r.id ? 'Saving...' : 'Save'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : adminCommunityReports.length === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-500">
+              No flagged community posts or replies. Everything looks clean!
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200">
+              {adminCommunityReports.map((cr) => (
+                <div key={cr.id} className="p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5">
+                      <Flag className="w-3 h-3 text-amber-600" />
+                      <span className="capitalize font-medium text-amber-800">{cr.reason}</span>
+                      <span>·</span>
+                      <span className="uppercase">{cr.targetType}</span>
+                      <span>·</span>
+                      <span>{DEPARTMENT_CATALOG[cr.department]?.shortName ?? cr.department}</span>
+                      <span>·</span>
+                      <span>Reported by {cr.reporterName}</span>
+                      <span>·</span>
+                      <span>{formatReportDate(cr)}</span>
+                    </p>
+                    <p className="text-sm text-slate-900">“{cr.excerpt}”</p>
+                    {cr.note && <p className="text-xs text-slate-600">Note: {cr.note}</p>}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={adminSavingId === cr.id}
+                      onClick={() => void handleAdminDismissCommunityReport(cr.id)}
+                      className="px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+                    >
+                      Dismiss
+                    </button>
+                    <button
+                      type="button"
+                      disabled={adminSavingId === cr.id}
+                      onClick={() => void handleAdminDeleteReportedContent(cr)}
+                      className="px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 rounded-lg whitespace-nowrap"
+                    >
+                      Delete {cr.targetType}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="grid lg:grid-cols-12 gap-6 items-start">
         {/* FAQs Column */}
@@ -255,7 +535,7 @@ export function HelpView({ profile }: HelpViewProps) {
                 type="text"
                 value={faqQuery}
                 onChange={(e) => setFaqQuery(e.target.value)}
-                placeholder="Search slow loading, themes, install, XP, streaks..."
+                placeholder="Search shortcuts, offline pack, themes, XP, streaks..."
                 className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30"
               />
             </div>
@@ -421,7 +701,7 @@ export function HelpView({ profile }: HelpViewProps) {
               My submitted reports ({reports.length})
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Only you can view or remove your submitted feedback
+              Only you and the app owner can view your submitted feedback and replies
             </p>
           </div>
         </div>
@@ -445,8 +725,8 @@ export function HelpView({ profile }: HelpViewProps) {
           <div className="divide-y divide-slate-200">
             {reports.map((report) => (
               <div key={report.id} className="px-5 py-4 flex items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs mb-1">
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
                     <span className="font-medium text-blue-700">
                       {CATEGORY_LABEL_MAP.get(report.category) ?? report.category}
                     </span>
@@ -456,13 +736,22 @@ export function HelpView({ profile }: HelpViewProps) {
                     </span>
                     <span className="text-slate-400">·</span>
                     <span className="font-mono text-slate-500">{formatReportDate(report)}</span>
-                    <span className="text-slate-400">·</span>
-                    <span className="capitalize font-medium text-slate-700">{report.status}</span>
+                    <span
+                      className={`px-2 py-0.5 text-[10px] font-medium capitalize border rounded ${STATUS_STYLES[report.status]}`}
+                    >
+                      {report.status}
+                    </span>
                   </div>
                   <p className="text-sm font-medium text-slate-900">{report.subject}</p>
-                  <p className="text-xs text-slate-600 mt-1 leading-relaxed whitespace-pre-wrap">
+                  <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-wrap">
                     {report.message}
                   </p>
+                  {report.adminReply && (
+                    <div className="mt-2 p-3 bg-blue-50/70 border border-blue-200 rounded-lg text-xs text-slate-800">
+                      <p className="font-semibold text-blue-800 mb-0.5">Response</p>
+                      <p className="whitespace-pre-wrap leading-relaxed">{report.adminReply}</p>
+                    </div>
+                  )}
                 </div>
 
                 <button

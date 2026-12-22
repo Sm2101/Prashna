@@ -39,6 +39,7 @@ import { auth, googleProvider } from './lib/firebase';
 import { syncLeaderboardEntry } from './lib/leaderboardDb';
 import type {
   BookmarkEntry,
+  CommunityDraft,
   ExamId,
   PracticeConfig,
   PracticeSession,
@@ -76,6 +77,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [activeSessionConfig, setActiveSessionConfig] = useState<PracticeConfig | null>(null);
+  const [communityDraft, setCommunityDraft] = useState<CommunityDraft | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { theme, currentSpec, nextSpec, cycleTheme } = useTheme();
 
@@ -183,6 +185,13 @@ export default function App() {
       await loadWorkspaceData(user.uid);
     }
     setActiveTab('overview');
+  };
+
+  const handleAskInCommunity = (draft: CommunityDraft) => {
+    setActiveSessionConfig(null);
+    setCommunityDraft(draft);
+    setActiveTab('community');
+    setMobileMenuOpen(false);
   };
 
   if (!authReady || profileLoading) {
@@ -407,6 +416,7 @@ export default function App() {
               config={activeSessionConfig}
               onExit={(refresh) => void handleExitSession(refresh)}
               onProfileUpdated={(next) => setProfile(next)}
+              onAskInCommunity={handleAskInCommunity}
             />
           ) : activeTab === 'overview' ? (
             <DashboardView
@@ -433,7 +443,11 @@ export default function App() {
               onPracticeSimilar={handleStartSession}
             />
           ) : activeTab === 'community' ? (
-            <CommunityView profile={profile} />
+            <CommunityView
+              profile={profile}
+              initialDraft={communityDraft}
+              onDraftConsumed={() => setCommunityDraft(null)}
+            />
           ) : activeTab === 'leaderboard' ? (
             <LeaderboardView
               profile={profile}
@@ -452,11 +466,13 @@ export default function App() {
           ) : (
             <NotebookView
               uid={user.uid}
+              studentName={profile.displayName}
               bookmarks={bookmarks}
               onBookmarksChanged={async () => {
                 await loadWorkspaceData(user.uid);
               }}
               onPracticeSimilar={handleStartSession}
+              onAskInCommunity={handleAskInCommunity}
             />
           )}
         </main>

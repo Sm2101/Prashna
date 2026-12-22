@@ -190,6 +190,10 @@ export interface PracticeConfig {
   durationMinutes: number;
   focusTopics?: { subject: string; chapter: string; topic: string }[];
   seedQuery?: string;
+  presetQuestions?: GeneratedQuestion[];
+  isMistakeRetry?: boolean;
+  isOfflinePack?: boolean;
+  resumeSession?: boolean;
 }
 
 export interface PyqSearchResult {
@@ -228,6 +232,9 @@ export interface CommunityPost {
   mediaMime: string;
   mediaName: string;
   replyCount: number;
+  upvoteCount?: number;
+  upvoterUids?: string[];
+  bestReplyId?: string;
   createdAt?: { toDate?: () => Date; seconds?: number };
   updatedAt?: { toDate?: () => Date; seconds?: number };
 }
@@ -244,6 +251,9 @@ export interface CommunityReply {
   mediaType: CommunityMediaType;
   mediaMime: string;
   mediaName: string;
+  upvoteCount?: number;
+  upvoterUids?: string[];
+  isBestSolution?: boolean;
   createdAt?: { toDate?: () => Date; seconds?: number };
 }
 
@@ -272,6 +282,10 @@ export interface LeaderboardEntry {
   currentStreak: number;
   longestStreak: number;
   xp: number;
+  weekKey?: string;
+  weeklyAttempted?: number;
+  weeklyCorrect?: number;
+  weeklyXp?: number;
   lastActiveDate: string;
   updatedAt?: { toDate?: () => Date; seconds?: number };
 }
@@ -289,5 +303,29 @@ export interface FeedbackReport {
   subject: string;
   message: string;
   status: FeedbackStatus;
+  adminReply?: string;
   createdAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export type CommunityReportReason = 'spam' | 'incorrect' | 'abusive' | 'other';
+
+export interface CommunityReport {
+  id: string;
+  reporterUid: string;
+  reporterName: string;
+  targetType: 'post' | 'reply';
+  postId: string;
+  replyId: string;
+  department: DepartmentId;
+  reason: CommunityReportReason;
+  note: string;
+  excerpt: string;
+  createdAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export interface CommunityDraft {
+  department: DepartmentId;
+  category: CommunityCategory;
+  subject: string;
+  body: string;
 }

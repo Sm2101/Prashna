@@ -5,25 +5,62 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  MessageSquarePlus,
+  Printer,
+  RotateCcw,
   Search,
   Trash2,
 } from 'lucide-react';
-import { EXAM_LIST, getExamSpec } from '../data/examCatalog';
+import { EXAM_LIST, getDepartmentForExam, getExamSpec } from '../data/examCatalog';
 import { removeBookmark, updateBookmarkNote } from '../lib/db';
-import type { BookmarkEntry, ExamId, PracticeConfig } from '../types/exam';
+import { printRevisionSheet } from '../lib/printSheet';
+import { MathText } from './MathText';
+import type {
+  BookmarkEntry,
+  CommunityDraft,
+  ExamId,
+  GeneratedQuestion,
+  PracticeConfig,
+} from '../types/exam';
 
 interface NotebookViewProps {
   uid: string;
+  studentName?: string;
   bookmarks: BookmarkEntry[];
   onBookmarksChanged: () => Promise<void>;
   onPracticeSimilar: (config: PracticeConfig) => void;
+  onAskInCommunity?: (draft: CommunityDraft) => void;
+}
+
+function bookmarkToQuestion(entry: BookmarkEntry): GeneratedQuestion {
+  return {
+    id: `retry_${entry.id}`,
+    exam: entry.exam,
+    subject: entry.subject,
+    chapter: entry.chapter,
+    topic: entry.topic,
+    questionType: entry.questionType,
+    sourceType: entry.sourceType,
+    sourceLabel: entry.sourceLabel || 'Wrong-Answer Retry',
+    difficulty: entry.difficulty,
+    prompt: entry.prompt,
+    options: entry.options,
+    correctAnswer: entry.correctAnswer,
+    tolerance: entry.questionType === 'numerical' ? 0.05 : undefined,
+    unit: '',
+    hint: 'Recall the formula or trap you noted earlier before checking the solution.',
+    explanation: entry.explanation,
+    citationUrl: entry.citationUrl,
+  };
 }
 
 export function NotebookView({
   uid,
+  studentName = 'Student',
   bookmarks,
   onBookmarksChanged,
   onPracticeSimilar,
+  onAskInCommunity,
 }: NotebookViewProps) {
   const [filterReason, setFilterReason] = useState<'all' | 'wrong_answer' | 'manual'>('all');
   const [examFilter, setExamFilter] = useState<'all' | ExamId>('all');
@@ -45,6 +82,66 @@ export function NotebookView({
     });
   }, [bookmarks, examFilter, filterReason, search]);
 
+  const mistakeEntries = useMemo(
+    () =>
+      bookmarks.filter(
+        (b) => b.reason === 'wrong_answer' && (examFilter === 'all' || b.exam === examFilter)
+      ),
+    [bookmarks, examFilter]
+  );
+
+  const handleReattemptMistakes = () => {
+    if (mistakeEntries.length === 0) return;
+    const firstExam = mistakeEntries[0].exam;
+    const presetQuestions = mistakeEntries.slice(0, 20).map(bookmarkToQuestion);
+    onPracticeSimilar({
+      exam: firstExam,
+      mode: 'targeted',
+      questionType: 'mixed',
+      sourceMix: 'all',
+      difficulty: 'exam',
+      subject: '',
+      chapter: '',
+      topic: '',
+      targetCount: presetQuestions.length,
+      durationMinutes: Math.max(5, presetQuestions.length * 2),
+      presetQuestions,
+      isMistakeRetry: true,
+    });
+  };
+
+  const handlePrintPdf = () => {
+    if (filtered.length === 0) return;
+    const examTitle =
+      examFilter === 'all' ? 'All Exams' : getExamSpec(examFilter).shortName;
+    const reasonTitle =
+      filterReason === 'wrong_answer'
+        ? 'Wrong Answers'
+        : filterReason === 'manual'
+        ? 'Saved Bookmarks'
+        : 'Revision Sheet';
+    printRevisionSheet({
+      studentName,
+      title: `${examTitle} — ${reasonTitle}`,
+      entries: filtered,
+    });
+  };
+
+  const handleAskCommunity = (entry: BookmarkEntry) => {
+    if (!onAskInCommunity) return;
+    const optText =
+      entry.options.length > 0
+        ? `\n${entry.options.map((o, i) => `${String.fromCharCode(65 + i)}) ${o}`).join('\n')}`
+        : '';
+    const examShort = getExamSpec(entry.exam).shortName;
+    onAskInCommunity({
+      department: getDepartmentForExam(entry.exam),
+      category: 'doubt',
+      subject: entry.subject,
+      body: `Need help understanding this ${examShort} question (${entry.chapter} — ${entry.topic}):\n\n${entry.prompt}${optText}`,
+    });
+  };
+
   const handleSaveNote = async (entry: BookmarkEntry) => {
     setSavingId(entry.id);
     try {
@@ -63,14 +160,37 @@ export function NotebookView({
 
   return (
     <div className="max-w-5xl space-y-6">
-      <div>
-        <h1 className="font-display text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
-          Notebook &amp; wrong answers
-        </h1>
-        <p className="text-sm text-slate-600 mt-1">
-          Every incorrect answer is captured automatically alongside your saved bookmarks for quick
-          revision.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
+            Notebook &amp; wrong answers
+          </h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Every incorrect answer is captured automatically alongside your saved bookmarks for quick
+            revision.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={mistakeEntries.length === 0}
+            onClick={handleReattemptMistakes}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Re-attempt mistakes ({mistakeEntries.length})
+          </button>
+          <button
+            type="button"
+            disabled={filtered.length === 0}
+            onClick={handlePrintPdf}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Print / Save PDF
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -159,7 +279,7 @@ export function NotebookView({
                       </span>
                     </p>
                     <p className="text-sm text-slate-900 leading-relaxed line-clamp-2">
-                      {entry.prompt}
+                      <MathText text={entry.prompt} />
                     </p>
                   </div>
                   {isOpen ? (
@@ -182,7 +302,7 @@ export function NotebookView({
                                 : 'border-slate-200 bg-slate-50'
                             }`}
                           >
-                            {String.fromCharCode(65 + idx)}. {opt}
+                            {String.fromCharCode(65 + idx)}. <MathText text={opt} />
                           </div>
                         ))}
                       </div>
@@ -190,11 +310,11 @@ export function NotebookView({
 
                     <div className="space-y-1">
                       <p className="text-xs font-mono text-slate-700">
-                        Correct answer: {entry.correctAnswer}
+                        Correct answer: <MathText text={entry.correctAnswer} />
                       </p>
-                      <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-wrap">
-                        {entry.explanation}
-                      </p>
+                      <div className="text-xs text-slate-600 leading-relaxed whitespace-pre-wrap">
+                        <MathText text={entry.explanation} />
+                      </div>
                       {entry.citationUrl && (
                         <a
                           href={entry.citationUrl}
@@ -223,7 +343,7 @@ export function NotebookView({
                         />
                       </label>
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
                           <button
                             onClick={() => void handleSaveNote(entry)}
                             disabled={savingId === entry.id}
@@ -251,6 +371,16 @@ export function NotebookView({
                             Practice similar
                             <ArrowRight className="w-3.5 h-3.5" />
                           </button>
+                          {onAskInCommunity && (
+                            <button
+                              type="button"
+                              onClick={() => handleAskCommunity(entry)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-blue-700"
+                            >
+                              <MessageSquarePlus className="w-3.5 h-3.5" />
+                              Ask in Community
+                            </button>
+                          )}
                         </div>
 
                         <button
