@@ -257,3 +257,37 @@ export interface CommunityMedia {
   dataUrl: string;
   sizeBytes: number;
 }
+
+export type LeaderboardScope = 'department' | 'global';
+export type LeaderboardSort = 'xp' | 'streak' | 'accuracy' | 'solved';
+
+export interface LeaderboardEntry {
+  uid: string;
+  displayName: string;
+  department: DepartmentId;
+  studentClass: StudentClass;
+  totalAttempted: number;
+  totalCorrect: number;
+  accuracy: number;
+  currentStreak: number;
+  longestStreak: number;
+  xp: number;
+  lastActiveDate: string;
+  updatedAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export type ThemeId = 'light' | 'dark' | 'sepia' | 'midnight';
+export type FeedbackCategory = 'bug' | 'feature' | 'question_error' | 'feedback' | 'other';
+export type FeedbackStatus = 'open' | 'reviewed' | 'resolved';
+
+export interface FeedbackReport {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  category: FeedbackCategory;
+  exam: ExamId;
+  subject: string;
+  message: string;
+  status: FeedbackStatus;
+  createdAt?: { toDate?: () => Date; seconds?: number };
+}

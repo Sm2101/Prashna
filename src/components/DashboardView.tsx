@@ -2,10 +2,14 @@ import {
   AlertCircle,
   ArrowRight,
   BookOpen,
+  BookOpenText,
   CheckCircle2,
   Compass,
   Flame,
   Infinity as InfinityIcon,
+  Moon,
+  MoonStar,
+  Sun,
   Target,
   Timer,
   TrendingUp,
@@ -15,6 +19,7 @@ import type {
   ExamId,
   PracticeConfig,
   PracticeSession,
+  ThemeId,
   TopicStat,
   UserProfile,
 } from '../types/exam';
@@ -25,6 +30,10 @@ interface DashboardViewProps {
   sessions: PracticeSession[];
   onQuickLaunch: (config: PracticeConfig) => void;
   onNavigate: (tab: 'practice' | 'pyq' | 'analytics' | 'notebook') => void;
+  theme: ThemeId;
+  themeLabel: string;
+  nextThemeLabel: string;
+  onCycleTheme: () => void;
 }
 
 function getTodayIso(): string {
@@ -38,7 +47,19 @@ export function DashboardView({
   sessions,
   onQuickLaunch,
   onNavigate,
+  theme,
+  themeLabel,
+  nextThemeLabel,
+  onCycleTheme,
 }: DashboardViewProps) {
+  const ThemeIcon =
+    theme === 'dark'
+      ? Moon
+      : theme === 'sepia'
+      ? BookOpenText
+      : theme === 'midnight'
+      ? MoonStar
+      : Sun;
   const examSpec = getExamSpec(profile.activeExam);
   const examStats = topicStats.filter((t) => t.exam === profile.activeExam);
   const weakTopics = examStats.filter((t) => t.status === 'weak').slice(0, 5);
@@ -81,13 +102,33 @@ export function DashboardView({
             Ready to practice, {profile.displayName.split(' ')[0]}
           </h1>
         </div>
-        <button
-          onClick={() => onNavigate('practice')}
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
-        >
-          Custom session
-          <ArrowRight className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-2.5 self-start sm:self-auto shrink-0">
+          <button
+            type="button"
+            onClick={onCycleTheme}
+            title={`Theme: ${themeLabel} (click for ${nextThemeLabel})`}
+            aria-label={`Current theme ${themeLabel}. Switch to ${nextThemeLabel}`}
+            className="inline-flex items-center gap-2 px-3 py-2.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-blue-600 hover:text-slate-900 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <ThemeIcon
+              className={`w-4 h-4 shrink-0 ${
+                theme === 'light'
+                  ? 'text-amber-500'
+                  : theme === 'sepia'
+                  ? 'text-amber-700'
+                  : 'text-blue-700'
+              }`}
+            />
+            <span>{themeLabel}</span>
+          </button>
+          <button
+            onClick={() => onNavigate('practice')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            Custom session
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* KPI Summary Strip */}

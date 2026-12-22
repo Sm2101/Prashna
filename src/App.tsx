@@ -5,17 +5,21 @@ import {
   Bookmark,
   BookOpenCheck,
   Globe,
+  HelpCircle,
   LayoutDashboard,
   Loader2,
   LogOut,
   Menu,
+  Trophy,
   Users,
   X,
 } from 'lucide-react';
 import { AnalyticsView } from './components/AnalyticsView';
 import { CommunityView } from './components/CommunityView';
 import { DashboardView } from './components/DashboardView';
+import { HelpView } from './components/HelpView';
 import { LandingView } from './components/LandingView';
+import { LeaderboardView } from './components/LeaderboardView';
 import { NotebookView } from './components/NotebookView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OnboardingModal } from './components/OnboardingModal';
@@ -24,6 +28,7 @@ import { PracticeHubView } from './components/PracticeHubView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PyqArchiveView } from './components/PyqArchiveView';
 import { EXAM_LIST, getExamSpec } from './data/examCatalog';
+import { useTheme } from './hooks/useTheme';
 import {
   ensureUserProfile,
   fetchStudentDashboardData,
@@ -31,6 +36,7 @@ import {
   updateActiveExam,
 } from './lib/db';
 import { auth, googleProvider } from './lib/firebase';
+import { syncLeaderboardEntry } from './lib/leaderboardDb';
 import type {
   BookmarkEntry,
   ExamId,
@@ -41,15 +47,17 @@ import type {
   UserProfile,
 } from './types/exam';
 
-type WorkspaceTab = 'overview' | 'practice' | 'pyq' | 'community' | 'analytics' | 'notebook';
+type WorkspaceTab = 'overview' | 'practice' | 'pyq' | 'community' | 'leaderboard' | 'analytics' | 'notebook' | 'help';
 
 const NAV_ITEMS: { id: WorkspaceTab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'practice', label: 'Practice', icon: BookOpenCheck },
   { id: 'pyq', label: 'PYQ Archive', icon: Globe },
   { id: 'community', label: 'Community', icon: Users },
+  { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'notebook', label: 'Notebook', icon: Bookmark },
+  { id: 'help', label: 'Help', icon: HelpCircle },
 ];
 
 export default function App() {
@@ -69,6 +77,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [activeSessionConfig, setActiveSessionConfig] = useState<PracticeConfig | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { theme, currentSpec, nextSpec, cycleTheme } = useTheme();
 
   const loadWorkspaceData = useCallback(async (uid: string) => {
     setDataError('');
@@ -146,17 +155,21 @@ export default function App() {
   }) => {
     if (!user || !profile) return;
     await saveOnboardingPrefs(user.uid, prefs);
-    setProfile({
+    const nextProfile: UserProfile = {
       ...profile,
       ...prefs,
       onboardingComplete: true,
-    });
+    };
+    setProfile(nextProfile);
+    void syncLeaderboardEntry(nextProfile);
   };
 
   const handleChangeExam = async (exam: ExamId) => {
     if (!user || !profile || profile.activeExam === exam) return;
-    setProfile({ ...profile, activeExam: exam });
+    const nextProfile: UserProfile = { ...profile, activeExam: exam };
+    setProfile(nextProfile);
     await updateActiveExam(user.uid, exam);
+    void syncLeaderboardEntry(nextProfile);
   };
 
   const handleStartSession = (config: PracticeConfig) => {
@@ -402,6 +415,10 @@ export default function App() {
               sessions={sessions}
               onQuickLaunch={handleStartSession}
               onNavigate={(tab) => setActiveTab(tab)}
+              theme={theme}
+              themeLabel={currentSpec.shortLabel}
+              nextThemeLabel={nextSpec.shortLabel}
+              onCycleTheme={cycleTheme}
             />
           ) : activeTab === 'practice' ? (
             <PracticeHubView
@@ -417,6 +434,11 @@ export default function App() {
             />
           ) : activeTab === 'community' ? (
             <CommunityView profile={profile} />
+          ) : activeTab === 'leaderboard' ? (
+            <LeaderboardView
+              profile={profile}
+              onStartPractice={() => setActiveTab('practice')}
+            />
           ) : activeTab === 'analytics' ? (
             <AnalyticsView
               uid={user.uid}
@@ -425,6 +447,8 @@ export default function App() {
               sessions={sessions}
               onDrillTopic={handleStartSession}
             />
+          ) : activeTab === 'help' ? (
+            <HelpView profile={profile} />
           ) : (
             <NotebookView
               uid={user.uid}

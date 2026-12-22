@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { syncLeaderboardEntry } from './leaderboardDb';
 import type {
   AttemptRecord,
   AttemptResult,
@@ -414,17 +415,20 @@ export async function recordQuestionAttempt(params: {
       await saveBookmark(uid, question, 'wrong_answer', '');
     }
 
-    return {
-      updatedProfile: {
-        ...profile,
-        currentStreak: nextStreak,
-        longestStreak: nextLongest,
-        totalAttempted: nextTotalAttempted,
-        totalCorrect: nextTotalCorrect,
-        todayCount: nextTodayCount,
-        lastActiveDate: today,
-      },
+    const updatedProfile: UserProfile = {
+      ...profile,
+      currentStreak: nextStreak,
+      longestStreak: nextLongest,
+      totalAttempted: nextTotalAttempted,
+      totalCorrect: nextTotalCorrect,
+      todayCount: nextTodayCount,
+      lastActiveDate: today,
     };
+
+    // 6. Keep public leaderboard ranking in sync without blocking practice flow
+    void syncLeaderboardEntry(updatedProfile);
+
+    return { updatedProfile };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `users/${uid}/attempts/${attemptId}`);
   }
