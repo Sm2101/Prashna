@@ -200,3 +200,60 @@ export interface PyqSearchResult {
   sources: CitationSource[];
   suggestedChapters: { subject: string; chapter: string; topic: string; reason: string }[];
 }
+
+export type DepartmentId = 'jee' | 'neet' | 'cbse_12' | 'cbse_10' | 'cuet';
+export type CommunityCategory = 'doubt' | 'strategy' | 'resource' | 'discussion';
+export type CommunityMediaType = 'none' | 'image' | 'audio';
+
+export interface DepartmentSpec {
+  id: DepartmentId;
+  name: string;
+  shortName: string;
+  description: string;
+  exams: ExamId[];
+  subjects: string[];
+}
+
+export interface CommunityPost {
+  id: string;
+  department: DepartmentId;
+  authorUid: string;
+  authorName: string;
+  authorClass: StudentClass;
+  category: CommunityCategory;
+  subject: string;
+  body: string;
+  mediaId: string;
+  mediaType: CommunityMediaType;
+  mediaMime: string;
+  mediaName: string;
+  replyCount: number;
+  createdAt?: { toDate?: () => Date; seconds?: number };
+  updatedAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export interface CommunityReply {
+  id: string;
+  postId: string;
+  department: DepartmentId;
+  authorUid: string;
+  authorName: string;
+  authorClass: StudentClass;
+  body: string;
+  mediaId: string;
+  mediaType: CommunityMediaType;
+  mediaMime: string;
+  mediaName: string;
+  createdAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export interface CommunityMedia {
+  id: string;
+  department: DepartmentId;
+  authorUid: string;
+  mediaType: 'image' | 'audio';
+  mimeType: string;
+  fileName: string;
+  dataUrl: string;
+  sizeBytes: number;
+}

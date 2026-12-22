@@ -9,9 +9,11 @@ import {
   Loader2,
   LogOut,
   Menu,
+  Users,
   X,
 } from 'lucide-react';
 import { AnalyticsView } from './components/AnalyticsView';
+import { CommunityView } from './components/CommunityView';
 import { DashboardView } from './components/DashboardView';
 import { LandingView } from './components/LandingView';
 import { NotebookView } from './components/NotebookView';
@@ -37,12 +39,13 @@ import type {
   UserProfile,
 } from './types/exam';
 
-type WorkspaceTab = 'overview' | 'practice' | 'pyq' | 'analytics' | 'notebook';
+type WorkspaceTab = 'overview' | 'practice' | 'pyq' | 'community' | 'analytics' | 'notebook';
 
 const NAV_ITEMS: { id: WorkspaceTab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'practice', label: 'Practice', icon: BookOpenCheck },
   { id: 'pyq', label: 'PYQ Archive', icon: Globe },
+  { id: 'community', label: 'Community', icon: Users },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'notebook', label: 'Notebook', icon: Bookmark },
 ];
@@ -405,6 +408,8 @@ export default function App() {
               activeExam={profile.activeExam}
               onPracticeSimilar={handleStartSession}
             />
+          ) : activeTab === 'community' ? (
+            <CommunityView profile={profile} />
           ) : activeTab === 'analytics' ? (
             <AnalyticsView
               uid={user.uid}

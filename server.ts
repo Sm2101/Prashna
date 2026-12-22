@@ -110,6 +110,39 @@ function extractUrlCitations(interaction: unknown): ExtractedCitation[] {
   return Array.from(map.values()).sort((a, b) => Number(b.isOfficial) - Number(a.isOfficial));
 }
 
+function isAuthOrKeyError(err: unknown): boolean {
+  const errObj = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+  const httpStatus = typeof errObj?.status === 'number' ? errObj.status : 0;
+  const raw = err instanceof Error ? err.message : String(err);
+  const bodyStr = typeof errObj?.body === 'string' ? errObj.body : '';
+  const combined = `${raw} ${bodyStr}`;
+  return (
+    httpStatus === 403 ||
+    combined.includes('API_KEY_INVALID') ||
+    combined.includes('API key not valid') ||
+    combined.includes('PERMISSION_DENIED') ||
+    combined.includes('GEMINI_API_KEY')
+  );
+}
+
+function formatLogError(err: unknown): string {
+  const errObj = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+  const httpStatus = typeof errObj?.status === 'number' ? errObj.status : 0;
+  const bodyStr = typeof errObj?.body === 'string' ? errObj.body : '';
+  if (bodyStr) {
+    try {
+      const parsed = JSON.parse(bodyStr);
+      const first = Array.isArray(parsed) ? parsed[0] : parsed;
+      const msg = first?.error?.message;
+      const reason = first?.error?.details?.[0]?.reason;
+      if (msg) return `HTTP ${httpStatus} ${reason ? `(${reason}) ` : ''}${msg}`;
+    } catch {
+      // fall through
+    }
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
 function mapGeminiError(err: unknown): { status: number; message: string } {
   const errObj = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
   const httpStatus = typeof errObj?.status === 'number' ? errObj.status : 0;
@@ -126,12 +159,7 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
       message: 'The question generator is temporarily rate-limited. Please retry in a few seconds.',
     };
   }
-  if (
-    httpStatus === 403 ||
-    combined.includes('API_KEY_INVALID') ||
-    combined.includes('API key not valid') ||
-    combined.includes('PERMISSION_DENIED')
-  ) {
+  if (isAuthOrKeyError(err)) {
     return {
       status: 502,
       message: 'Your Gemini API key appears invalid or lacks permission. Please check or select a valid key in Settings > Secrets.',
@@ -318,7 +346,10 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
         groundingNotes = (searchInteraction.output_text ?? '').slice(0, 2200);
         citations = extractUrlCitations(searchInteraction);
       } catch (searchErr) {
-        console.warn('PYQ grounding pass skipped due to error:', searchErr);
+        if (isAuthOrKeyError(searchErr)) {
+          throw searchErr;
+        }
+        console.warn('PYQ grounding pass skipped:', formatLogError(searchErr));
       }
     }
 
@@ -452,7 +483,7 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
 
     res.json({ questions, citations });
   } catch (err) {
-    console.error('Error generating questions:', err);
+    console.error('Error generating questions:', formatLogError(err));
     const mapped = mapGeminiError(err);
     res.status(mapped.status).json({ error: mapped.message });
   }
@@ -541,7 +572,7 @@ app.post('/api/pyq/search', async (req: Request, res: Response) => {
       suggestedChapters,
     });
   } catch (err) {
-    console.error('Error searching PYQs:', err);
+    console.error('Error searching PYQs:', formatLogError(err));
     const mapped = mapGeminiError(err);
     res.status(mapped.status).json({ error: mapped.message });
   }
@@ -582,7 +613,7 @@ app.post('/api/questions/explain', async (req: Request, res: Response) => {
 
     res.json({ explanation: interaction.output_text?.trim() ?? 'No explanation returned.' });
   } catch (err) {
-    console.error('Error explaining question:', err);
+    console.error('Error explaining question:', formatLogError(err));
     const mapped = mapGeminiError(err);
     res.status(mapped.status).json({ error: mapped.message });
   }

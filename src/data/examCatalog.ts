@@ -357,3 +357,64 @@ export const STUDENT_CLASSES = [
 export function getExamSpec(examId: ExamId): ExamSpec {
   return EXAM_CATALOG[examId] ?? EXAM_CATALOG.jee_main;
 }
+
+export const DEPARTMENT_CATALOG: Record<
+  'jee' | 'neet' | 'cbse_12' | 'cbse_10' | 'cuet',
+  {
+    id: 'jee' | 'neet' | 'cbse_12' | 'cbse_10' | 'cuet';
+    name: string;
+    shortName: string;
+    description: string;
+    exams: ExamId[];
+    subjects: string[];
+  }
+> = {
+  jee: {
+    id: 'jee',
+    name: 'JEE Community',
+    shortName: 'JEE',
+    description: 'Shared doubts, derivations, voice notes, and strategy for JEE Main & Advanced aspirants.',
+    exams: ['jee_main', 'jee_advanced'],
+    subjects: ['Physics', 'Chemistry', 'Mathematics'],
+  },
+  neet: {
+    id: 'neet',
+    name: 'NEET Community',
+    shortName: 'NEET',
+    description: 'Shared Biology, Physics, and Chemistry doubts, NCERT traps, and revision notes for NEET UG.',
+    exams: ['neet_ug'],
+    subjects: ['Biology', 'Physics', 'Chemistry'],
+  },
+  cbse_12: {
+    id: 'cbse_12',
+    name: 'CBSE Class 12 Community',
+    shortName: 'CBSE 12',
+    description: 'Board paper discussions, derivations, sample papers, and study notes for Class 12.',
+    exams: ['cbse_12'],
+    subjects: ['Physics', 'Chemistry', 'Mathematics', 'Biology'],
+  },
+  cbse_10: {
+    id: 'cbse_10',
+    name: 'CBSE Class 10 Community',
+    shortName: 'CBSE 10',
+    description: 'Science, Maths, and Social Science doubts and tips for Class 10 board students.',
+    exams: ['cbse_10'],
+    subjects: ['Mathematics', 'Science', 'Social Science'],
+  },
+  cuet: {
+    id: 'cuet',
+    name: 'CUET UG Community',
+    shortName: 'CUET',
+    description: 'General Test, English, and domain-subject practice discussions for CUET aspirants.',
+    exams: ['cuet_ug'],
+    subjects: ['General Test', 'English', 'Physics', 'Chemistry', 'Mathematics'],
+  },
+};
+
+export function getDepartmentForExam(examId: ExamId): 'jee' | 'neet' | 'cbse_12' | 'cbse_10' | 'cuet' {
+  if (examId === 'jee_main' || examId === 'jee_advanced') return 'jee';
+  if (examId === 'neet_ug') return 'neet';
+  if (examId === 'cbse_12') return 'cbse_12';
+  if (examId === 'cbse_10') return 'cbse_10';
+  return 'cuet';
+}

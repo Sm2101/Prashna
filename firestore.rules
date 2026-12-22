@@ -40,6 +40,25 @@ service cloud.firestore {
       return exam in ['jee_main', 'jee_advanced', 'neet_ug', 'cbse_12', 'cbse_10', 'cuet_ug'];
     }
 
+    function isValidDepartment(dept) {
+      return dept in ['jee', 'neet', 'cbse_12', 'cbse_10', 'cuet'];
+    }
+
+    function examToDepartment(exam) {
+      return (exam == 'jee_main' || exam == 'jee_advanced') ? 'jee'
+        : (exam == 'neet_ug') ? 'neet'
+        : (exam == 'cbse_12') ? 'cbse_12'
+        : (exam == 'cbse_10') ? 'cbse_10'
+        : 'cuet';
+    }
+
+    function userMatchesDepartment(dept) {
+      return isSignedIn()
+        && isValidDepartment(dept)
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && examToDepartment(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.activeExam) == dept;
+    }
+
     function isValidDifficulty(diff) {
       return diff in ['foundation', 'exam', 'challenge'];
     }
@@ -202,6 +221,72 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCommunityPost(data) {
+      return isValidDepartment(data.department)
+        && data.authorUid is string
+        && data.authorUid.size() >= 1
+        && data.authorUid.size() <= 128
+        && data.authorUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorClass in ['class_10', 'class_11', 'class_12', 'dropper']
+        && data.category in ['doubt', 'strategy', 'resource', 'discussion']
+        && data.subject is string && data.subject.size() <= 80
+        && data.body is string && data.body.size() <= 2500
+        && data.mediaId is string && data.mediaId.size() <= 128
+        && data.mediaType in ['none', 'image', 'audio']
+        && data.mediaMime is string && data.mediaMime.size() <= 80
+        && data.mediaName is string && data.mediaName.size() <= 120
+        && (data.body.size() >= 1 || data.mediaType != 'none')
+        && data.replyCount is number && data.replyCount >= 0 && data.replyCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommunityReply(data, postId) {
+      return data.postId is string
+        && data.postId == postId
+        && data.postId.size() >= 1
+        && data.postId.size() <= 128
+        && data.postId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidDepartment(data.department)
+        && data.authorUid is string
+        && data.authorUid.size() >= 1
+        && data.authorUid.size() <= 128
+        && data.authorUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorClass in ['class_10', 'class_11', 'class_12', 'dropper']
+        && data.body is string && data.body.size() <= 2000
+        && data.mediaId is string && data.mediaId.size() <= 128
+        && data.mediaType in ['none', 'image', 'audio']
+        && data.mediaMime is string && data.mediaMime.size() <= 80
+        && data.mediaName is string && data.mediaName.size() <= 120
+        && (data.body.size() >= 1 || data.mediaType != 'none')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCommunityMedia(data) {
+      return isValidDepartment(data.department)
+        && data.authorUid is string
+        && data.authorUid.size() >= 1
+        && data.authorUid.size() <= 128
+        && data.authorUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.mediaType in ['image', 'audio']
+        && data.mimeType is string
+        && data.mimeType.size() >= 5
+        && data.mimeType.size() <= 80
+        && data.mimeType in [
+          'image/jpeg', 'image/png', 'image/webp',
+          'audio/webm', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/x-m4a'
+        ]
+        && data.fileName is string && data.fileName.size() <= 120
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 20
+        && data.dataUrl.size() <= 450000
+        && data.dataUrl.matches('^data:(image|audio)/[a-zA-Z0-9.+\\-]+(;codecs=[a-zA-Z0-9,._\\-]+)?;base64,[A-Za-z0-9+/=]+$')
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 350000
+        && data.createdAt is timestamp;
+    }
+
     // ---- Student Profile (PII isolated to owner) ----
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -310,7 +395,6 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
 
-        // Terminal state locking: completed sessions cannot be mutated
         allow update: if isValidId(userId)
           && isValidId(sessionId)
           && isVerifiedOwner(userId)
@@ -396,6 +480,111 @@ service cloud.firestore {
 
         allow delete: if isValidId(userId) && isValidId(bookmarkId) && isVerifiedOwner(userId);
       }
+    }
+
+    // ---- Department-Scoped Community Posts ----
+    match /communityPosts/{postId} {
+      allow get: if isValidId(postId) && isSignedIn() && userMatchesDepartment(existing().department);
+      allow list: if isSignedIn() && userMatchesDepartment(existing().department);
+
+      allow create: if isValidId(postId)
+        && isVerified()
+        && isValidCommunityPost(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().replyCount == 0
+        && incoming().keys().hasAll([
+          'department', 'authorUid', 'authorName', 'authorClass',
+          'category', 'subject', 'body', 'mediaId', 'mediaType',
+          'mediaMime', 'mediaName', 'replyCount', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'department', 'authorUid', 'authorName', 'authorClass',
+          'category', 'subject', 'body', 'mediaId', 'mediaType',
+          'mediaMime', 'mediaName', 'replyCount', 'createdAt', 'updatedAt'
+        ])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && userMatchesDepartment(incoming().department);
+
+      allow update: if isValidId(postId)
+        && isVerified()
+        && isValidCommunityPost(incoming())
+        && incoming().authorUid == existing().authorUid
+        && incoming().department == existing().department
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && userMatchesDepartment(existing().department)
+        && (
+          (existing().authorUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'category', 'subject', 'updatedAt'])) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['replyCount', 'updatedAt'])
+            && (incoming().replyCount == existing().replyCount + 1 || incoming().replyCount == existing().replyCount - 1))
+        );
+
+      allow delete: if isValidId(postId)
+        && isVerified()
+        && existing().authorUid == request.auth.uid;
+
+      // ---- Replies Subcollection (Master Gate: same department) ----
+      match /replies/{replyId} {
+        allow get: if isValidId(postId)
+          && isValidId(replyId)
+          && isSignedIn()
+          && userMatchesDepartment(existing().department);
+        allow list: if isSignedIn() && userMatchesDepartment(existing().department);
+
+        allow create: if isValidId(postId)
+          && isValidId(replyId)
+          && isVerified()
+          && isValidCommunityReply(incoming(), postId)
+          && incoming().authorUid == request.auth.uid
+          && incoming().keys().hasAll([
+            'postId', 'department', 'authorUid', 'authorName', 'authorClass',
+            'body', 'mediaId', 'mediaType', 'mediaMime', 'mediaName', 'createdAt'
+          ])
+          && incoming().keys().hasOnly([
+            'postId', 'department', 'authorUid', 'authorName', 'authorClass',
+            'body', 'mediaId', 'mediaType', 'mediaMime', 'mediaName', 'createdAt'
+          ])
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/communityPosts/$(postId))
+          && get(/databases/$(database)/documents/communityPosts/$(postId)).data.department == incoming().department
+          && userMatchesDepartment(incoming().department);
+
+        allow update: if false;
+
+        allow delete: if isValidId(postId)
+          && isValidId(replyId)
+          && isVerified()
+          && existing().authorUid == request.auth.uid;
+      }
+    }
+
+    // ---- Lazy-Loaded Community Media Blobs (size-bounded) ----
+    match /communityMedia/{mediaId} {
+      allow get: if isValidId(mediaId) && isSignedIn() && userMatchesDepartment(existing().department);
+      allow list: if false;
+
+      allow create: if isValidId(mediaId)
+        && isVerified()
+        && isValidCommunityMedia(incoming())
+        && incoming().authorUid == request.auth.uid
+        && incoming().keys().hasAll([
+          'department', 'authorUid', 'mediaType', 'mimeType',
+          'fileName', 'dataUrl', 'sizeBytes', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'department', 'authorUid', 'mediaType', 'mimeType',
+          'fileName', 'dataUrl', 'sizeBytes', 'createdAt'
+        ])
+        && incoming().createdAt == request.time
+        && userMatchesDepartment(incoming().department);
+
+      allow update: if false;
+
+      allow delete: if isValidId(mediaId)
+        && isVerified()
+        && existing().authorUid == request.auth.uid;
     }
   }
 }

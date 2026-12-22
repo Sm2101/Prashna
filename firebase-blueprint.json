@@ -485,6 +485,205 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CommunityPost": {
+      "title": "Department Community Post",
+      "description": "Shared discussion post visible strictly to students within the same exam department (JEE, NEET, CBSE 12, CBSE 10, CUET). Contains no PII (no email).",
+      "type": "object",
+      "properties": {
+        "department": {
+          "type": "string",
+          "enum": ["jee", "neet", "cbse_12", "cbse_10", "cuet"]
+        },
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorClass": {
+          "type": "string",
+          "enum": ["class_10", "class_11", "class_12", "dropper"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["doubt", "strategy", "resource", "discussion"]
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 2500
+        },
+        "mediaId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["none", "image", "audio"]
+        },
+        "mediaMime": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "mediaName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "replyCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "department",
+        "authorUid",
+        "authorName",
+        "authorClass",
+        "category",
+        "subject",
+        "body",
+        "mediaId",
+        "mediaType",
+        "mediaMime",
+        "mediaName",
+        "replyCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunityReply": {
+      "title": "Community Post Reply",
+      "description": "Threaded reply on a department community post supporting text, image, or audio attachments. Contains no PII (no email).",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "department": {
+          "type": "string",
+          "enum": ["jee", "neet", "cbse_12", "cbse_10", "cuet"]
+        },
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "authorClass": {
+          "type": "string",
+          "enum": ["class_10", "class_11", "class_12", "dropper"]
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "mediaId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["none", "image", "audio"]
+        },
+        "mediaMime": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "mediaName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "postId",
+        "department",
+        "authorUid",
+        "authorName",
+        "authorClass",
+        "body",
+        "mediaId",
+        "mediaType",
+        "mediaMime",
+        "mediaName",
+        "createdAt"
+      ]
+    },
+    "CommunityMedia": {
+      "title": "Community Media Attachment",
+      "description": "Size-bounded compressed image or short audio recording attached to a community post or reply, fetched lazily on view so feed queries stay compact.",
+      "type": "object",
+      "properties": {
+        "department": {
+          "type": "string",
+          "enum": ["jee", "neet", "cbse_12", "cbse_10", "cuet"]
+        },
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["image", "audio"]
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 80
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 450000
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "department",
+        "authorUid",
+        "mediaType",
+        "mimeType",
+        "fileName",
+        "dataUrl",
+        "sizeBytes",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -507,6 +706,18 @@
     "/users/{userId}/bookmarks/{bookmarkId}": {
       "schema": { "$ref": "#/entities/BookmarkEntry" },
       "description": "Saved bookmarks and wrong-answer notebook entries for revision."
+    },
+    "/communityPosts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Department-scoped student discussion posts supporting text, image, and audio attachments."
+    },
+    "/communityPosts/{postId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/CommunityReply" },
+      "description": "Department-scoped threaded replies belonging to a community post."
+    },
+    "/communityMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/CommunityMedia" },
+      "description": "Lazy-loaded compressed image and audio attachments for community posts and replies."
     }
   }
 }
