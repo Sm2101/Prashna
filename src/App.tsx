@@ -1,0 +1,430 @@
+import { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  BarChart3,
+  Bookmark,
+  BookOpenCheck,
+  Globe,
+  LayoutDashboard,
+  Loader2,
+  LogOut,
+  Menu,
+  X,
+} from 'lucide-react';
+import { AnalyticsView } from './components/AnalyticsView';
+import { DashboardView } from './components/DashboardView';
+import { LandingView } from './components/LandingView';
+import { NotebookView } from './components/NotebookView';
+import { OnboardingModal } from './components/OnboardingModal';
+import { PracticeArenaView } from './components/PracticeArenaView';
+import { PracticeHubView } from './components/PracticeHubView';
+import { PyqArchiveView } from './components/PyqArchiveView';
+import { EXAM_LIST, getExamSpec } from './data/examCatalog';
+import {
+  ensureUserProfile,
+  fetchStudentDashboardData,
+  saveOnboardingPrefs,
+  updateActiveExam,
+} from './lib/db';
+import { auth, googleProvider } from './lib/firebase';
+import type {
+  BookmarkEntry,
+  ExamId,
+  PracticeConfig,
+  PracticeSession,
+  StudentClass,
+  TopicStat,
+  UserProfile,
+} from './types/exam';
+
+type WorkspaceTab = 'overview' | 'practice' | 'pyq' | 'analytics' | 'notebook';
+
+const NAV_ITEMS: { id: WorkspaceTab; label: string; icon: typeof LayoutDashboard }[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'practice', label: 'Practice', icon: BookOpenCheck },
+  { id: 'pyq', label: 'PYQ Archive', icon: Globe },
+  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+  { id: 'notebook', label: 'Notebook', icon: Bookmark },
+];
+
+export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
+
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [dataError, setDataError] = useState('');
+
+  const [topicStats, setTopicStats] = useState<TopicStat[]>([]);
+  const [sessions, setSessions] = useState<PracticeSession[]>([]);
+  const [bookmarks, setBookmarks] = useState<BookmarkEntry[]>([]);
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
+  const [activeSessionConfig, setActiveSessionConfig] = useState<PracticeConfig | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const loadWorkspaceData = useCallback(async (uid: string) => {
+    setDataError('');
+    try {
+      const data = await fetchStudentDashboardData(uid);
+      setTopicStats(data.topicStats);
+      setSessions(data.sessions);
+      setBookmarks(data.bookmarks);
+    } catch (err) {
+      setDataError(
+        err instanceof Error ? err.message : 'Unable to sync your progress right now.'
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+
+      if (!nextUser) {
+        setProfile(null);
+        setTopicStats([]);
+        setSessions([]);
+        setBookmarks([]);
+        setActiveSessionConfig(null);
+        return;
+      }
+
+      setProfileLoading(true);
+      setDataError('');
+      try {
+        const ensured = await ensureUserProfile(nextUser);
+        setProfile(ensured);
+        await loadWorkspaceData(nextUser.uid);
+      } catch (err) {
+        setDataError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load your student profile.'
+        );
+      } finally {
+        setProfileLoading(false);
+      }
+    });
+    return unsub;
+  }, [loadWorkspaceData]);
+
+  const handleSignIn = async () => {
+    setAuthLoading(true);
+    setAuthError('');
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-in failed.';
+      if (!msg.includes('popup-closed-by-user')) {
+        setAuthError('Google sign-in could not be completed. Please try again.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setActiveSessionConfig(null);
+    await signOut(auth);
+  };
+
+  const handleOnboardingComplete = async (prefs: {
+    displayName: string;
+    targetExams: ExamId[];
+    activeExam: ExamId;
+    studentClass: StudentClass;
+    dailyGoal: number;
+  }) => {
+    if (!user || !profile) return;
+    await saveOnboardingPrefs(user.uid, prefs);
+    setProfile({
+      ...profile,
+      ...prefs,
+      onboardingComplete: true,
+    });
+  };
+
+  const handleChangeExam = async (exam: ExamId) => {
+    if (!user || !profile || profile.activeExam === exam) return;
+    setProfile({ ...profile, activeExam: exam });
+    await updateActiveExam(user.uid, exam);
+  };
+
+  const handleStartSession = (config: PracticeConfig) => {
+    setActiveSessionConfig(config);
+    setMobileMenuOpen(false);
+  };
+
+  const handleExitSession = async (refreshData: boolean) => {
+    setActiveSessionConfig(null);
+    if (refreshData && user) {
+      await loadWorkspaceData(user.uid);
+    }
+    setActiveTab('overview');
+  };
+
+  if (!authReady || profileLoading) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center">
+        <div className="flex items-center gap-2.5 text-sm text-slate-600">
+          <Loader2 className="w-4 h-4 animate-spin text-blue-700" />
+          <span>Loading Prashna...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user || !profile) {
+    return (
+      <LandingView
+        onSignIn={handleSignIn}
+        authLoading={authLoading}
+        authError={authError || (dataError && user ? 'Signed in, but could not load profile. Ensure your Google email is verified.' : '')}
+      />
+    );
+  }
+
+  if (!profile.onboardingComplete) {
+    return <OnboardingModal profile={profile} onComplete={handleOnboardingComplete} />;
+  }
+
+  const activeNavLabel = NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Overview';
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex w-60 shrink-0 flex-col bg-white border-r border-slate-200 sticky top-0 h-screen">
+        <div className="h-16 px-6 flex items-center border-b border-slate-200">
+          <button
+            onClick={() => {
+              setActiveSessionConfig(null);
+              setActiveTab('overview');
+            }}
+            className="font-display text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap"
+          >
+            Prashna
+          </button>
+        </div>
+
+        <div className="px-4 py-4 border-b border-slate-100">
+          <label className="block">
+            <span className="text-[11px] font-medium text-slate-500 px-1">Active exam</span>
+            <select
+              value={profile.activeExam}
+              onChange={(e) => void handleChangeExam(e.target.value as ExamId)}
+              className="mt-1 w-full px-2.5 py-2 text-sm font-medium bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+            >
+              {EXAM_LIST.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.shortName}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <nav className="flex-1 px-3 py-4 space-y-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = !activeSessionConfig && activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setActiveSessionConfig(null);
+                  setActiveTab(item.id);
+                }}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-blue-50 text-blue-700'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-slate-200 space-y-3">
+          <div className="px-1">
+            <p className="text-sm font-medium text-slate-900 truncate">{profile.displayName}</p>
+            <p className="text-xs text-slate-500 truncate">{profile.email}</p>
+          </div>
+          <button
+            onClick={() => void handleSignOut()}
+            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign out
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-900/30"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <div className="relative w-64 max-w-[80vw] bg-white h-full border-r border-slate-200 flex flex-col">
+            <div className="h-14 px-5 flex items-center justify-between border-b border-slate-200">
+              <span className="font-display text-lg font-bold text-slate-900">Prashna</span>
+              <button
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation"
+                className="p-1.5 text-slate-500 hover:text-slate-900"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 border-b border-slate-100">
+              <select
+                value={profile.activeExam}
+                onChange={(e) => void handleChangeExam(e.target.value as ExamId)}
+                className="w-full px-3 py-2 text-sm font-medium bg-slate-50 border border-slate-200 rounded-lg"
+              >
+                {EXAM_LIST.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <nav className="flex-1 p-3 space-y-1">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = !activeSessionConfig && activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => {
+                      setActiveSessionConfig(null);
+                      setActiveTab(item.id);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg ${
+                      active ? 'bg-blue-50 text-blue-700' : 'text-slate-600'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="p-4 border-t border-slate-200">
+              <button
+                onClick={() => void handleSignOut()}
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 rounded-lg"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sign out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Quiet single-row workspace header */}
+        <header className="h-14 lg:h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-20">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation"
+              className="lg:hidden p-1.5 text-slate-600 hover:text-slate-900 rounded-md"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <p className="text-sm text-slate-500 truncate whitespace-nowrap">
+              <span>{getExamSpec(profile.activeExam).shortName}</span>
+              <span className="mx-2 text-slate-300">/</span>
+              <span className="text-slate-900 font-medium">
+                {activeSessionConfig ? 'Practice Arena' : activeNavLabel}
+              </span>
+            </p>
+          </div>
+
+          <div className="flex items-center gap-4 shrink-0">
+            <span className="hidden sm:inline text-xs font-mono text-slate-500 tabular-nums whitespace-nowrap">
+              Streak: {profile.currentStreak}d
+            </span>
+            {!activeSessionConfig && activeTab !== 'practice' && (
+              <button
+                onClick={() => setActiveTab('practice')}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
+              >
+                New session
+              </button>
+            )}
+          </div>
+        </header>
+
+        <main className="flex-1 px-4 sm:px-8 py-6 sm:py-8 max-w-6xl w-full mx-auto">
+          {dataError && (
+            <div
+              role="alert"
+              className="mb-6 px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700"
+            >
+              {dataError}
+            </div>
+          )}
+
+          {activeSessionConfig ? (
+            <PracticeArenaView
+              profile={profile}
+              config={activeSessionConfig}
+              onExit={(refresh) => void handleExitSession(refresh)}
+              onProfileUpdated={(next) => setProfile(next)}
+            />
+          ) : activeTab === 'overview' ? (
+            <DashboardView
+              profile={profile}
+              topicStats={topicStats}
+              sessions={sessions}
+              onQuickLaunch={handleStartSession}
+              onNavigate={(tab) => setActiveTab(tab)}
+            />
+          ) : activeTab === 'practice' ? (
+            <PracticeHubView
+              activeExam={profile.activeExam}
+              topicStats={topicStats}
+              onStartSession={handleStartSession}
+              onChangeExam={(exam) => void handleChangeExam(exam)}
+            />
+          ) : activeTab === 'pyq' ? (
+            <PyqArchiveView
+              activeExam={profile.activeExam}
+              onPracticeSimilar={handleStartSession}
+            />
+          ) : activeTab === 'analytics' ? (
+            <AnalyticsView
+              uid={user.uid}
+              activeExam={profile.activeExam}
+              topicStats={topicStats}
+              sessions={sessions}
+              onDrillTopic={handleStartSession}
+            />
+          ) : (
+            <NotebookView
+              uid={user.uid}
+              bookmarks={bookmarks}
+              onBookmarksChanged={async () => {
+                await loadWorkspaceData(user.uid);
+              }}
+              onPracticeSimilar={handleStartSession}
+            />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

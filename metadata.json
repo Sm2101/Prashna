@@ -1,0 +1,6 @@
+{
+  "name": "Prashna",
+  "description": "Daily practice and weak-area analytics for JEE Main & Advanced, NEET UG, CBSE Class 10 & 12 Boards, and CUET with web-grounded PYQs and infinite adaptive MCQ/numerical questions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

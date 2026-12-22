@@ -1,0 +1,619 @@
+import 'dotenv/config';
+import express, { type Request, type Response } from 'express';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI } from '@google/genai';
+import { z } from 'zod';
+import { createServer as createViteServer } from 'vite';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const MODEL_NAME = 'gemini-helium';
+
+const OFFICIAL_DOMAINS = [
+  'nta.gov.in',
+  'nta.nic.in',
+  'jeeadv.ac.in',
+  'cbse.gov.in',
+  'cbseacademic.nic.in',
+  'ncert.nic.in',
+  'samarth.ac.in',
+  'gov.in',
+  'nic.in',
+  'ac.in',
+];
+
+function getAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      'GEMINI_API_KEY is not configured. Please check your key in the Settings > Secrets panel.'
+    );
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+const EXAM_NAMES: Record<string, string> = {
+  jee_main: 'JEE Main (NTA)',
+  jee_advanced: 'JEE Advanced (IIT)',
+  neet_ug: 'NEET UG (NTA)',
+  cbse_12: 'CBSE Class 12 Board Examination',
+  cbse_10: 'CBSE Class 10 Board Examination',
+  cuet_ug: 'CUET UG (NTA)',
+};
+
+const EXAM_PORTAL_HINTS: Record<string, string> = {
+  jee_main: 'site:jeemain.nta.nic.in OR site:nta.gov.in OR JEE Main previous year question papers',
+  jee_advanced: 'site:jeeadv.ac.in OR JEE Advanced archive Paper 1 Paper 2 question papers',
+  neet_ug: 'site:neet.nta.nic.in OR site:nta.gov.in OR NEET UG previous year question papers',
+  cbse_12: 'site:cbse.gov.in OR site:cbseacademic.nic.in Class 12 sample question paper marking scheme',
+  cbse_10: 'site:cbse.gov.in OR site:cbseacademic.nic.in Class 10 sample question paper marking scheme',
+  cuet_ug: 'site:cuetug.nta.nic.in OR site:nta.gov.in CUET UG previous year question papers',
+};
+
+interface ExtractedCitation {
+  title: string;
+  url: string;
+  domain: string;
+  isOfficial: boolean;
+}
+
+function getSafeDomain(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+function isOfficialDomain(domain: string): boolean {
+  const lower = domain.toLowerCase();
+  return OFFICIAL_DOMAINS.some((suffix) => lower === suffix || lower.endsWith(`.${suffix}`));
+}
+
+function extractUrlCitations(interaction: unknown): ExtractedCitation[] {
+  const map = new Map<string, ExtractedCitation>();
+  const steps = (interaction as { steps?: Array<Record<string, unknown>> })?.steps ?? [];
+  for (const step of steps) {
+    if (step.type === 'model_output') {
+      const content = (step.content as Array<Record<string, unknown>>) ?? [];
+      for (const block of content) {
+        if (block.type === 'text') {
+          const annotations = (block.annotations as Array<Record<string, unknown>>) ?? [];
+          for (const ann of annotations) {
+            if (ann.type === 'url_citation' && typeof ann.url === 'string' && ann.url.startsWith('http')) {
+              const url = ann.url;
+              if (!map.has(url)) {
+                const domain = getSafeDomain(url);
+                map.set(url, {
+                  url,
+                  title:
+                    typeof ann.title === 'string' && ann.title.trim().length > 0
+                      ? ann.title.trim()
+                      : domain || 'Official Reference',
+                  domain,
+                  isOfficial: isOfficialDomain(domain),
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => Number(b.isOfficial) - Number(a.isOfficial));
+}
+
+function mapGeminiError(err: unknown): { status: number; message: string } {
+  const errObj = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+  const httpStatus = typeof errObj?.status === 'number' ? errObj.status : 0;
+  const raw = err instanceof Error ? err.message : String(err);
+  const bodyStr = typeof errObj?.body === 'string' ? errObj.body : '';
+  const combined = `${raw} ${bodyStr}`;
+
+  if (raw.includes('GEMINI_API_KEY')) {
+    return { status: 500, message: raw };
+  }
+  if (httpStatus === 429 || combined.includes('429') || combined.includes('RESOURCE_EXHAUSTED')) {
+    return {
+      status: 429,
+      message: 'The question generator is temporarily rate-limited. Please retry in a few seconds.',
+    };
+  }
+  if (
+    httpStatus === 403 ||
+    combined.includes('API_KEY_INVALID') ||
+    combined.includes('API key not valid') ||
+    combined.includes('PERMISSION_DENIED')
+  ) {
+    return {
+      status: 502,
+      message: 'Your Gemini API key appears invalid or lacks permission. Please check or select a valid key in Settings > Secrets.',
+    };
+  }
+  if (httpStatus === 400) {
+    return {
+      status: 400,
+      message: 'The question request was rejected by the API. Please check your selected options and try again.',
+    };
+  }
+  return {
+    status: 502,
+    message: 'Could not reach the question service right now. Please try again.',
+  };
+}
+
+const generateSchema = z.object({
+  exam: z.enum(['jee_main', 'jee_advanced', 'neet_ug', 'cbse_12', 'cbse_10', 'cuet_ug']),
+  subject: z.string().max(80).optional().default(''),
+  chapter: z.string().max(120).optional().default(''),
+  topic: z.string().max(120).optional().default(''),
+  questionType: z.enum(['mcq', 'numerical', 'mixed']).default('mixed'),
+  sourceMix: z.enum(['all', 'pyq', 'generated']).default('all'),
+  difficulty: z.enum(['foundation', 'exam', 'challenge']).default('exam'),
+  count: z.number().int().min(1).max(10).default(5),
+  focusTopics: z
+    .array(
+      z.object({
+        subject: z.string().max(80),
+        chapter: z.string().max(120),
+        topic: z.string().max(120),
+      })
+    )
+    .max(6)
+    .optional()
+    .default([]),
+  excludePrompts: z.array(z.string().max(200)).max(20).optional().default([]),
+  seedQuery: z.string().max(200).optional().default(''),
+});
+
+const pyqSearchSchema = z.object({
+  exam: z.enum(['jee_main', 'jee_advanced', 'neet_ug', 'cbse_12', 'cbse_10', 'cuet_ug']),
+  subject: z.string().max(80).optional().default(''),
+  year: z.string().max(20).optional().default(''),
+  query: z.string().max(200).optional().default(''),
+});
+
+const explainSchema = z.object({
+  exam: z.enum(['jee_main', 'jee_advanced', 'neet_ug', 'cbse_12', 'cbse_10', 'cuet_ug']),
+  subject: z.string().max(80),
+  chapter: z.string().max(120),
+  topic: z.string().max(120),
+  prompt: z.string().max(4000),
+  options: z.array(z.string().max(500)).max(6).optional().default([]),
+  correctAnswer: z.string().max(120),
+  studentAnswer: z.string().max(120).optional().default(''),
+  followUp: z.string().max(500).optional().default(''),
+});
+
+function sanitizeQuestionBatch(
+  rawItems: unknown[],
+  exam: string,
+  citations: ExtractedCitation[],
+  requestedType: 'mcq' | 'numerical' | 'mixed',
+  sourceMix: 'all' | 'pyq' | 'generated'
+) {
+  const bestCitation = citations.find((c) => c.isOfficial) ?? citations[0];
+  return rawItems
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item, idx) => {
+      let questionType: 'mcq' | 'numerical' =
+        item.questionType === 'numerical' ? 'numerical' : 'mcq';
+      if (requestedType === 'mcq') questionType = 'mcq';
+      if (requestedType === 'numerical') questionType = 'numerical';
+
+      const options =
+        questionType === 'mcq' && Array.isArray(item.options)
+          ? item.options
+              .map((o) => String(o ?? '').trim())
+              .filter(Boolean)
+              .slice(0, 4)
+          : [];
+
+      const safeSourceType: 'pyq' | 'generated' =
+        sourceMix === 'generated'
+          ? 'generated'
+          : sourceMix === 'pyq'
+          ? 'pyq'
+          : item.sourceType === 'pyq'
+          ? 'pyq'
+          : 'generated';
+
+      const citation =
+        safeSourceType === 'pyq'
+          ? citations[idx % Math.max(1, citations.length)] ?? bestCitation
+          : undefined;
+
+      const correctAnswer = String(item.correctAnswer ?? '').trim();
+      if (!correctAnswer) return null;
+
+      return {
+        id: `q_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
+        exam,
+        subject: String(item.subject || 'General').slice(0, 80),
+        chapter: String(item.chapter || 'Core Concepts').slice(0, 120),
+        topic: String(item.topic || 'Mixed Practice').slice(0, 120),
+        questionType,
+        sourceType: safeSourceType,
+        sourceLabel:
+          typeof item.sourceLabel === 'string' && item.sourceLabel.trim().length > 0
+            ? item.sourceLabel.trim().slice(0, 160)
+            : safeSourceType === 'pyq'
+            ? `${EXAM_NAMES[exam] || exam} Archive Reference`
+            : 'Adaptive Practice',
+        difficulty:
+          item.difficulty === 'foundation' || item.difficulty === 'challenge'
+            ? item.difficulty
+            : 'exam',
+        prompt: String(item.prompt || '').trim().slice(0, 4000),
+        options,
+        correctAnswer: correctAnswer.slice(0, 120),
+        tolerance:
+          questionType === 'numerical' && typeof item.tolerance === 'number' && Number.isFinite(item.tolerance)
+            ? Math.max(0, Math.min(item.tolerance, 5))
+            : questionType === 'numerical'
+            ? 0.05
+            : undefined,
+        unit: typeof item.unit === 'string' ? item.unit.trim().slice(0, 30) : '',
+        hint: String(item.hint || 'Break the problem down using the governing formula or definition.').slice(0, 400),
+        explanation: String(item.explanation || '').trim().slice(0, 4000),
+        citationUrl: citation?.url ? citation.url.slice(0, 500) : '',
+        citationTitle: citation?.title ? citation.title.slice(0, 140) : '',
+      };
+    })
+    .filter((q): q is NonNullable<typeof q> => Boolean(q && q.prompt && (q.questionType === 'numerical' || q.options.length === 4)));
+}
+
+const app = express();
+app.use(express.json({ limit: '1mb' }));
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({ ok: true });
+});
+
+app.post('/api/questions/generate', async (req: Request, res: Response) => {
+  const parsed = generateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid practice parameters.', details: parsed.error.flatten() });
+    return;
+  }
+
+  const params = parsed.data;
+  try {
+    const ai = getAiClient();
+    const examLabel = EXAM_NAMES[params.exam] ?? params.exam;
+
+    let groundingNotes = '';
+    let citations: ExtractedCitation[] = [];
+
+    if (params.sourceMix === 'pyq' || params.sourceMix === 'all') {
+      try {
+        const searchSubject = params.subject || params.focusTopics[0]?.subject || '';
+        const searchChapter = params.chapter || params.focusTopics[0]?.chapter || '';
+        const searchPrompt = [
+          `Find official previous year question paper patterns, recent questions, and official archive references for ${examLabel}`,
+          searchSubject ? `subject ${searchSubject}` : '',
+          searchChapter ? `chapter ${searchChapter}` : '',
+          params.seedQuery ? `topic ${params.seedQuery}` : '',
+          `(${EXAM_PORTAL_HINTS[params.exam] || 'official exam papers'})`,
+          'Summarize 3-5 representative concepts, formulas, or past-paper question patterns with years if found.',
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        const searchInteraction = await ai.interactions.create({
+          model: MODEL_NAME,
+          input: searchPrompt,
+          tools: [{ type: 'google_search' }],
+          generation_config: { thinking_level: 'low' },
+          store: false,
+        });
+
+        groundingNotes = (searchInteraction.output_text ?? '').slice(0, 2200);
+        citations = extractUrlCitations(searchInteraction);
+      } catch (searchErr) {
+        console.warn('PYQ grounding pass skipped due to error:', searchErr);
+      }
+    }
+
+    const formatInstruction =
+      params.questionType === 'mcq'
+        ? 'Every question MUST have questionType="mcq" and exactly 4 distinct options (do NOT prefix options with A./B./C./D., just clean text). Set correctAnswer to the EXACT text of the right option.'
+        : params.questionType === 'numerical'
+        ? 'Every question MUST have questionType="numerical" and options=[] (empty array). Set correctAnswer to a clean numeric string (integer or decimal, e.g., "42" or "3.5") with no units inside correctAnswer; put units in the unit field and an appropriate rounding tolerance (e.g., 0 for integers, 0.05 for decimals).'
+        : 'Produce a balanced mix of questionType="mcq" (with exactly 4 clean option strings and correctAnswer matching the exact winning option text) and questionType="numerical" (with options=[], clean numeric string correctAnswer, unit, and tolerance).';
+
+    const sourceInstruction =
+      params.sourceMix === 'pyq'
+        ? 'Set sourceType="pyq" for every question. Base every question faithfully on authentic previous-year exam concepts/patterns from the exam archive notes below and label sourceLabel with the likely exam & year/shift pattern (e.g., "JEE Main PYQ Pattern · 2023" or "NEET UG Archive Style · 2022"). Never fabricate exact official claim numbers you are unsure of; mark clearly as PYQ Pattern when reconstructed.'
+        : params.sourceMix === 'generated'
+        ? 'Set sourceType="generated" for every question. Create completely original, exam-grade fresh questions with crisp numeric values and unique problem contexts.'
+        : 'Blend authentic PYQ-style questions (sourceType="pyq") and fresh adaptive variations (sourceType="generated").';
+
+    const focusBlock =
+      params.focusTopics.length > 0
+        ? `Prioritize these specific weak topics:\n${params.focusTopics
+            .map((t) => `- ${t.subject} > ${t.chapter} > ${t.topic}`)
+            .join('\n')}`
+        : [
+            params.subject ? `Subject: ${params.subject}` : 'Cover core subjects of the exam fairly.',
+            params.chapter ? `Chapter: ${params.chapter}` : '',
+            params.topic ? `Topic: ${params.topic}` : '',
+            params.seedQuery ? `Specific Focus: ${params.seedQuery}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
+
+    const excludeBlock =
+      params.excludePrompts.length > 0
+        ? `Do NOT repeat or closely paraphrase any of these already-seen stems:\n${params.excludePrompts
+            .map((p) => `- ${p}`)
+            .join('\n')}`
+        : '';
+
+    const systemInstruction = [
+      `You are a senior Indian exam paper setter for ${examLabel}.`,
+      'Double-check EVERY calculation, sign convention, unit conversion, and answer key BEFORE outputting.',
+      'Use clean plain-text Unicode math/chemistry notation (e.g., x², √3, π, ∫, ΔH, →, ⇌, °C, Ω, μF, CO₂, H₂SO₄) instead of raw LaTeX delimiters like $...$ or \\frac{}{}.',
+      'Return strictly valid JSON matching the requested schema.',
+    ].join(' ');
+
+    const userPrompt = [
+      `Generate exactly ${params.count} distinct ${params.difficulty}-level questions for ${examLabel}.`,
+      formatInstruction,
+      sourceInstruction,
+      focusBlock,
+      groundingNotes ? `Grounded web search notes from official portals:\n${groundingNotes}` : '',
+      excludeBlock,
+      'Each question needs: subject, chapter, topic, questionType, sourceType, sourceLabel, difficulty, prompt, options, correctAnswer, tolerance, unit, hint (concise nudge without giving away the answer), and explanation (clear step-by-step derivation leading exactly to correctAnswer).',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      input: userPrompt,
+      system_instruction: systemInstruction,
+      generation_config: { thinking_level: 'low' },
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            questions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  subject: { type: 'string' },
+                  chapter: { type: 'string' },
+                  topic: { type: 'string' },
+                  questionType: { type: 'string', enum: ['mcq', 'numerical'] },
+                  sourceType: { type: 'string', enum: ['pyq', 'generated'] },
+                  sourceLabel: { type: 'string' },
+                  difficulty: { type: 'string', enum: ['foundation', 'exam', 'challenge'] },
+                  prompt: { type: 'string' },
+                  options: { type: 'array', items: { type: 'string' } },
+                  correctAnswer: { type: 'string' },
+                  tolerance: { type: 'number' },
+                  unit: { type: 'string' },
+                  hint: { type: 'string' },
+                  explanation: { type: 'string' },
+                },
+                required: [
+                  'subject',
+                  'chapter',
+                  'topic',
+                  'questionType',
+                  'sourceType',
+                  'sourceLabel',
+                  'difficulty',
+                  'prompt',
+                  'options',
+                  'correctAnswer',
+                  'hint',
+                  'explanation',
+                ],
+              },
+            },
+          },
+          required: ['questions'],
+        },
+      },
+    });
+
+    const rawText = interaction.output_text?.trim();
+    if (!rawText) {
+      res.status(502).json({ error: 'Empty response received from question generator.' });
+      return;
+    }
+
+    const parsedJson = JSON.parse(rawText) as { questions?: unknown[] };
+    const questions = sanitizeQuestionBatch(
+      Array.isArray(parsedJson.questions) ? parsedJson.questions : [],
+      params.exam,
+      citations,
+      params.questionType,
+      params.sourceMix
+    );
+
+    if (questions.length === 0) {
+      res.status(502).json({ error: 'Could not format valid questions. Please retry.' });
+      return;
+    }
+
+    res.json({ questions, citations });
+  } catch (err) {
+    console.error('Error generating questions:', err);
+    const mapped = mapGeminiError(err);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
+app.post('/api/pyq/search', async (req: Request, res: Response) => {
+  const parsed = pyqSearchSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid search parameters.' });
+    return;
+  }
+
+  const { exam, subject, year, query } = parsed.data;
+  try {
+    const ai = getAiClient();
+    const examLabel = EXAM_NAMES[exam] ?? exam;
+
+    const searchPrompt = [
+      `Search official exam archives (${EXAM_PORTAL_HINTS[exam] || 'NTA CBSE official website'}) for ${examLabel}`,
+      subject ? `in ${subject}` : '',
+      year ? `from year ${year}` : '',
+      query ? `specifically about "${query}"` : 'previous years question papers, official sample papers, and marking scheme details.',
+      'Provide a clear, structured plain-text study summary covering: (1) Official portals where students can download the papers & answer keys, (2) Exam format / weightage & marking scheme notes, and (3) High-frequency chapters & question patterns to practice immediately. Cite official pages directly.',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      input: searchPrompt,
+      tools: [{ type: 'google_search' }],
+      generation_config: { thinking_level: 'low' },
+      store: false,
+    });
+
+    const summary = interaction.output_text?.trim() ?? '';
+    const sources = extractUrlCitations(interaction);
+
+    let suggestedChapters: Array<{ subject: string; chapter: string; topic: string; reason: string }> = [];
+    if (summary) {
+      try {
+        const suggestInteraction = await ai.interactions.create({
+          model: MODEL_NAME,
+          input: `Based on this ${examLabel} PYQ search summary, extract 4 concrete high-yield chapters/topics a student should drill next:\n\n${summary.slice(0, 2000)}`,
+          generation_config: { thinking_level: 'minimal' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                items: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      subject: { type: 'string' },
+                      chapter: { type: 'string' },
+                      topic: { type: 'string' },
+                      reason: { type: 'string' },
+                    },
+                    required: ['subject', 'chapter', 'topic', 'reason'],
+                  },
+                },
+              },
+              required: ['items'],
+            },
+          },
+        });
+        const suggestParsed = JSON.parse(suggestInteraction.output_text?.trim() || '{"items":[]}');
+        if (Array.isArray(suggestParsed.items)) {
+          suggestedChapters = suggestParsed.items.slice(0, 4);
+        }
+      } catch {
+        suggestedChapters = [];
+      }
+    }
+
+    res.json({
+      summary,
+      exam,
+      subject,
+      year,
+      sources,
+      suggestedChapters,
+    });
+  } catch (err) {
+    console.error('Error searching PYQs:', err);
+    const mapped = mapGeminiError(err);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
+app.post('/api/questions/explain', async (req: Request, res: Response) => {
+  const parsed = explainSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid explanation request.' });
+    return;
+  }
+
+  const data = parsed.data;
+  try {
+    const ai = getAiClient();
+    const examLabel = EXAM_NAMES[data.exam] ?? data.exam;
+    const promptText = [
+      `Exam: ${examLabel} · ${data.subject} · ${data.chapter} (${data.topic})`,
+      `Question: ${data.prompt}`,
+      data.options.length > 0 ? `Options: ${data.options.join(' | ')}` : 'Type: Numerical Value',
+      `Correct Answer: ${data.correctAnswer}`,
+      data.studentAnswer ? `Student's Answer: ${data.studentAnswer}` : '',
+      data.followUp
+        ? `Student's Question: ${data.followUp}`
+        : 'Explain the underlying concept clearly, show the fastest exam-hall method, and highlight the single most common trap students fall into on this question.',
+      'Use clean plain-text Unicode math/chemistry symbols (no raw LaTeX). Keep it concise and focused (max 220 words).',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const interaction = await ai.interactions.create({
+      model: MODEL_NAME,
+      input: promptText,
+      system_instruction: 'You are a calm, clear Indian exam mentor helping a student master JEE, NEET, CBSE, and CUET concepts.',
+      generation_config: { thinking_level: 'low' },
+      store: false,
+    });
+
+    res.json({ explanation: interaction.output_text?.trim() ?? 'No explanation returned.' });
+  } catch (err) {
+    console.error('Error explaining question:', err);
+    const mapped = mapGeminiError(err);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
+async function startServer() {
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get(/^(?!\/api\/).*/, (_req: Request, res: Response) => {
+      const indexFile = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).send('Build output not found.');
+      }
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Prashna server running on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

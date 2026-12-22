@@ -1,0 +1,202 @@
+export type ExamId =
+  | 'jee_main'
+  | 'jee_advanced'
+  | 'neet_ug'
+  | 'cbse_12'
+  | 'cbse_10'
+  | 'cuet_ug';
+
+export type StudentClass = 'class_10' | 'class_11' | 'class_12' | 'dropper';
+export type PracticeMode = 'timed' | 'endless' | 'targeted' | 'chapter';
+export type QuestionFormatPreference = 'mcq' | 'numerical' | 'mixed';
+export type QuestionType = 'mcq' | 'numerical';
+export type SourceMix = 'all' | 'pyq' | 'generated';
+export type SourceType = 'pyq' | 'generated';
+export type DifficultyLevel = 'foundation' | 'exam' | 'challenge';
+export type MasteryStatus = 'weak' | 'improving' | 'strong';
+export type AttemptResult = 'correct' | 'incorrect' | 'skipped';
+export type SessionStatus = 'in_progress' | 'completed';
+export type BookmarkReason = 'manual' | 'wrong_answer';
+
+export interface SubjectSyllabus {
+  id: string;
+  name: string;
+  chapters: {
+    name: string;
+    topics: string[];
+  }[];
+}
+
+export interface ExamSpec {
+  id: ExamId;
+  name: string;
+  shortName: string;
+  conductingBody: string;
+  portalName: string;
+  portalUrl: string;
+  pyqPortalUrl: string;
+  markingSummary: string;
+  correctMarks: number;
+  incorrectMarks: number;
+  numericalIncorrectMarks: number;
+  supportsNumerical: boolean;
+  defaultDurationMinutes: number;
+  subjects: SubjectSyllabus[];
+}
+
+export interface CitationSource {
+  title: string;
+  url: string;
+  domain: string;
+  isOfficial: boolean;
+}
+
+export interface GeneratedQuestion {
+  id: string;
+  exam: ExamId;
+  subject: string;
+  chapter: string;
+  topic: string;
+  questionType: QuestionType;
+  sourceType: SourceType;
+  sourceLabel: string;
+  difficulty: DifficultyLevel;
+  prompt: string;
+  options: string[];
+  correctAnswer: string;
+  tolerance?: number;
+  unit?: string;
+  hint: string;
+  explanation: string;
+  citationUrl: string;
+  citationTitle?: string;
+}
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  targetExams: ExamId[];
+  activeExam: ExamId;
+  studentClass: StudentClass;
+  dailyGoal: number;
+  currentStreak: number;
+  longestStreak: number;
+  totalAttempted: number;
+  totalCorrect: number;
+  todayCount: number;
+  lastActiveDate: string;
+  onboardingComplete: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface TopicStat {
+  id: string;
+  userId: string;
+  exam: ExamId;
+  subject: string;
+  chapter: string;
+  topic: string;
+  attempts: number;
+  correct: number;
+  incorrect: number;
+  skipped: number;
+  totalTimeMs: number;
+  masteryScore: number;
+  status: MasteryStatus;
+  lastPracticedAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export interface PracticeSession {
+  id: string;
+  userId: string;
+  exam: ExamId;
+  mode: PracticeMode;
+  questionType: QuestionFormatPreference;
+  sourceMix: SourceMix;
+  difficulty: DifficultyLevel;
+  subject: string;
+  chapter: string;
+  targetCount: number;
+  durationSeconds: number;
+  answeredCount: number;
+  correctCount: number;
+  incorrectCount: number;
+  skippedCount: number;
+  score: number;
+  maxScore: number;
+  status: SessionStatus;
+  createdAt?: { toDate?: () => Date; seconds?: number };
+  updatedAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export interface AttemptRecord {
+  id: string;
+  userId: string;
+  sessionId: string;
+  exam: ExamId;
+  subject: string;
+  chapter: string;
+  topic: string;
+  questionType: QuestionType;
+  sourceType: SourceType;
+  sourceLabel: string;
+  difficulty: DifficultyLevel;
+  prompt: string;
+  options: string[];
+  correctAnswer: string;
+  studentAnswer: string;
+  result: AttemptResult;
+  marksDelta: number;
+  timeSpentMs: number;
+  explanation: string;
+  citationUrl: string;
+  createdAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export interface BookmarkEntry {
+  id: string;
+  userId: string;
+  exam: ExamId;
+  subject: string;
+  chapter: string;
+  topic: string;
+  questionType: QuestionType;
+  sourceType: SourceType;
+  sourceLabel: string;
+  difficulty: DifficultyLevel;
+  prompt: string;
+  options: string[];
+  correctAnswer: string;
+  explanation: string;
+  citationUrl: string;
+  reason: BookmarkReason;
+  note: string;
+  createdAt?: { toDate?: () => Date; seconds?: number };
+  updatedAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export interface PracticeConfig {
+  exam: ExamId;
+  mode: PracticeMode;
+  questionType: QuestionFormatPreference;
+  sourceMix: SourceMix;
+  difficulty: DifficultyLevel;
+  subject: string;
+  chapter: string;
+  topic: string;
+  targetCount: number;
+  durationMinutes: number;
+  focusTopics?: { subject: string; chapter: string; topic: string }[];
+  seedQuery?: string;
+}
+
+export interface PyqSearchResult {
+  summary: string;
+  exam: ExamId;
+  subject: string;
+  year: string;
+  sources: CitationSource[];
+  suggestedChapters: { subject: string; chapter: string; topic: string; reason: string }[];
+}

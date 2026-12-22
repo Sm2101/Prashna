@@ -1,0 +1,512 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "Student Profile",
+      "description": "Authenticated student profile, target exams, streak state, and aggregate progress counters. Contains PII (email) and is strictly owner-only.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "targetExams": {
+          "type": "array",
+          "description": "Up to 6 exam identifiers chosen by the student."
+        },
+        "activeExam": {
+          "type": "string",
+          "enum": ["jee_main", "jee_advanced", "neet_ug", "cbse_12", "cbse_10", "cuet_ug"]
+        },
+        "studentClass": {
+          "type": "string",
+          "enum": ["class_10", "class_11", "class_12", "dropper"]
+        },
+        "dailyGoal": {
+          "type": "number"
+        },
+        "currentStreak": {
+          "type": "number"
+        },
+        "longestStreak": {
+          "type": "number"
+        },
+        "totalAttempted": {
+          "type": "number"
+        },
+        "totalCorrect": {
+          "type": "number"
+        },
+        "todayCount": {
+          "type": "number"
+        },
+        "lastActiveDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "onboardingComplete": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "targetExams",
+        "activeExam",
+        "studentClass",
+        "dailyGoal",
+        "currentStreak",
+        "longestStreak",
+        "totalAttempted",
+        "totalCorrect",
+        "todayCount",
+        "lastActiveDate",
+        "onboardingComplete",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TopicStat": {
+      "title": "Topic Mastery Record",
+      "description": "Aggregated student accuracy, timing, and mastery classification per exam, subject, chapter, and topic.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "exam": {
+          "type": "string",
+          "enum": ["jee_main", "jee_advanced", "neet_ug", "cbse_12", "cbse_10", "cuet_ug"]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "chapter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "attempts": {
+          "type": "number"
+        },
+        "correct": {
+          "type": "number"
+        },
+        "incorrect": {
+          "type": "number"
+        },
+        "skipped": {
+          "type": "number"
+        },
+        "totalTimeMs": {
+          "type": "number"
+        },
+        "masteryScore": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["weak", "improving", "strong"]
+        },
+        "lastPracticedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "exam",
+        "subject",
+        "chapter",
+        "topic",
+        "attempts",
+        "correct",
+        "incorrect",
+        "skipped",
+        "totalTimeMs",
+        "masteryScore",
+        "status",
+        "lastPracticedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PracticeSession": {
+      "title": "Practice Session",
+      "description": "Metadata and score summary for a timed test, endless stream, targeted drill, or chapter-wise practice session.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "exam": {
+          "type": "string",
+          "enum": ["jee_main", "jee_advanced", "neet_ug", "cbse_12", "cbse_10", "cuet_ug"]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["timed", "endless", "targeted", "chapter"]
+        },
+        "questionType": {
+          "type": "string",
+          "enum": ["mcq", "numerical", "mixed"]
+        },
+        "sourceMix": {
+          "type": "string",
+          "enum": ["all", "pyq", "generated"]
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["foundation", "exam", "challenge"]
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "chapter": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "targetCount": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "answeredCount": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "incorrectCount": {
+          "type": "number"
+        },
+        "skippedCount": {
+          "type": "number"
+        },
+        "score": {
+          "type": "number"
+        },
+        "maxScore": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["in_progress", "completed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "exam",
+        "mode",
+        "questionType",
+        "sourceMix",
+        "difficulty",
+        "subject",
+        "chapter",
+        "targetCount",
+        "durationSeconds",
+        "answeredCount",
+        "correctCount",
+        "incorrectCount",
+        "skippedCount",
+        "score",
+        "maxScore",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AttemptRecord": {
+      "title": "Question Attempt Record",
+      "description": "Immutable record of an individual question attempt including answer, grading delta, timing, explanation, and optional citation URL.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "exam": {
+          "type": "string",
+          "enum": ["jee_main", "jee_advanced", "neet_ug", "cbse_12", "cbse_10", "cuet_ug"]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "chapter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "questionType": {
+          "type": "string",
+          "enum": ["mcq", "numerical"]
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["pyq", "generated"]
+        },
+        "sourceLabel": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["foundation", "exam", "challenge"]
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "options": {
+          "type": "array",
+          "description": "Up to 6 MCQ answer options."
+        },
+        "correctAnswer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "studentAnswer": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "result": {
+          "type": "string",
+          "enum": ["correct", "incorrect", "skipped"]
+        },
+        "marksDelta": {
+          "type": "number"
+        },
+        "timeSpentMs": {
+          "type": "number"
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "citationUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "sessionId",
+        "exam",
+        "subject",
+        "chapter",
+        "topic",
+        "questionType",
+        "sourceType",
+        "sourceLabel",
+        "difficulty",
+        "prompt",
+        "options",
+        "correctAnswer",
+        "studentAnswer",
+        "result",
+        "marksDelta",
+        "timeSpentMs",
+        "explanation",
+        "citationUrl",
+        "createdAt"
+      ]
+    },
+    "BookmarkEntry": {
+      "title": "Bookmark & Error Notebook Entry",
+      "description": "Saved question for revision, created manually or automatically on incorrect answers.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "exam": {
+          "type": "string",
+          "enum": ["jee_main", "jee_advanced", "neet_ug", "cbse_12", "cbse_10", "cuet_ug"]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "chapter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "questionType": {
+          "type": "string",
+          "enum": ["mcq", "numerical"]
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["pyq", "generated"]
+        },
+        "sourceLabel": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["foundation", "exam", "challenge"]
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "options": {
+          "type": "array",
+          "description": "Up to 6 MCQ answer options."
+        },
+        "correctAnswer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "citationUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["manual", "wrong_answer"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "exam",
+        "subject",
+        "chapter",
+        "topic",
+        "questionType",
+        "sourceType",
+        "sourceLabel",
+        "difficulty",
+        "prompt",
+        "options",
+        "correctAnswer",
+        "explanation",
+        "citationUrl",
+        "reason",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private student profile, target exams, streak state, and aggregate progress counters."
+    },
+    "/users/{userId}/topicStats/{statId}": {
+      "schema": { "$ref": "#/entities/TopicStat" },
+      "description": "Per-topic accuracy, timing, and mastery classification for weak-area targeting."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PracticeSession" },
+      "description": "Student practice sessions across timed, endless, targeted, and chapter-wise modes."
+    },
+    "/users/{userId}/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/AttemptRecord" },
+      "description": "Immutable individual question attempt snapshots linked to practice sessions."
+    },
+    "/users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/BookmarkEntry" },
+      "description": "Saved bookmarks and wrong-answer notebook entries for revision."
+    }
+  }
+}
