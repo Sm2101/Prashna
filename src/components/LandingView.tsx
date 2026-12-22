@@ -9,6 +9,8 @@ import {
   Timer,
 } from 'lucide-react';
 import { EXAM_LIST } from '../data/examCatalog';
+import { OfflineIndicator } from './OfflineIndicator';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LandingViewProps {
   onSignIn: () => Promise<void>;
@@ -50,13 +52,16 @@ export function LandingView({ onSignIn, authLoading, authError }: LandingViewPro
             </a>
           </nav>
 
-          <button
-            onClick={() => void onSignIn()}
-            disabled={authLoading}
-            className="px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
-          >
-            {authLoading ? 'Signing in...' : 'Sign in'}
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton variant="header" />
+            <button
+              onClick={() => void onSignIn()}
+              disabled={authLoading}
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+            >
+              {authLoading ? 'Signing in...' : 'Sign in'}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -368,6 +373,7 @@ export function LandingView({ onSignIn, authLoading, authError }: LandingViewPro
           <span>Official references linked to NTA, IIT JEE Advanced, and CBSE portals</span>
         </div>
       </footer>
+      <OfflineIndicator />
     </div>
   );
 }

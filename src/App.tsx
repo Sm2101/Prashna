@@ -17,9 +17,11 @@ import { CommunityView } from './components/CommunityView';
 import { DashboardView } from './components/DashboardView';
 import { LandingView } from './components/LandingView';
 import { NotebookView } from './components/NotebookView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { OnboardingModal } from './components/OnboardingModal';
 import { PracticeArenaView } from './components/PracticeArenaView';
 import { PracticeHubView } from './components/PracticeHubView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { PyqArchiveView } from './components/PyqArchiveView';
 import { EXAM_LIST, getExamSpec } from './data/examCatalog';
 import {
@@ -254,11 +256,12 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-4 border-t border-slate-200 space-y-3">
+        <div className="p-4 border-t border-slate-200 space-y-2.5">
           <div className="px-1">
             <p className="text-sm font-medium text-slate-900 truncate">{profile.displayName}</p>
             <p className="text-xs text-slate-500 truncate">{profile.email}</p>
           </div>
+          <PWAInstallButton variant="sidebar" />
           <button
             onClick={() => void handleSignOut()}
             className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition-colors"
@@ -322,7 +325,11 @@ export default function App() {
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-200">
+            <div className="p-4 border-t border-slate-200 space-y-2">
+              <PWAInstallButton
+                variant="sidebar"
+                onAfterClick={() => setMobileMenuOpen(false)}
+              />
               <button
                 onClick={() => void handleSignOut()}
                 className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 rounded-lg"
@@ -430,6 +437,7 @@ export default function App() {
           )}
         </main>
       </div>
+      <OfflineIndicator />
     </div>
   );
 }
