@@ -12,6 +12,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const MODEL_NAME = 'gemini-helium';
+const FAST_MODEL_NAME = 'gemini-3.5-flash-lite';
 
 const OFFICIAL_DOMAINS = [
   'nta.gov.in',
@@ -270,12 +271,23 @@ function sanitizeQuestionBatch(
         topic: String(item.topic || 'Mixed Practice').slice(0, 120),
         questionType,
         sourceType: safeSourceType,
-        sourceLabel:
-          typeof item.sourceLabel === 'string' && item.sourceLabel.trim().length > 0
-            ? item.sourceLabel.trim().slice(0, 160)
-            : safeSourceType === 'pyq'
-            ? `${EXAM_NAMES[exam] || exam} Archive Reference`
-            : 'Adaptive Practice',
+        sourceLabel: (() => {
+          const cleaned =
+            typeof item.sourceLabel === 'string'
+              ? item.sourceLabel
+                  .replace(/\s*(?:question\s*type|source\s*type)\s*=\s*["']?[^"')]+["']?/gi, '')
+                  .replace(/\s*\(\s*\)/g, '')
+                  .replace(/\s{2,}/g, ' ')
+                  .trim()
+                  .slice(0, 160)
+              : '';
+          return (
+            cleaned ||
+            (safeSourceType === 'pyq'
+              ? `${EXAM_NAMES[exam] || exam} Archive Reference`
+              : 'Adaptive Practice')
+          );
+        })(),
         difficulty:
           item.difficulty === 'foundation' || item.difficulty === 'challenge'
             ? item.difficulty
@@ -392,7 +404,8 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
     const systemInstruction = [
       `You are a senior Indian exam paper setter for ${examLabel}.`,
       'Double-check EVERY calculation, sign convention, unit conversion, and answer key BEFORE outputting.',
-      'Format math/chemistry expressions cleanly using standard inline LaTeX wrapped in single $...$ (e.g., $\\frac{a}{b}$, $x^2$, $\\sqrt{3}$, $\\int_0^1 x\\,dx$) OR clean Unicode symbols (e.g., ΔH, →, ⇌, °C, Ω, μF, CO₂, H₂SO₄). Keep expressions readable and never leave raw un-delimited backslash commands.',
+      'For math/chemistry expressions, ALWAYS wrap LaTeX formulas cleanly inside single $...$ (e.g., $\\frac{a}{b}$, $x^2$, $\\sqrt{3}$, $\\ln 2 = 0.693$) — never emit bare un-delimited backslash commands.',
+      'Keep sourceLabel short and student-friendly (e.g., "JEE Main PYQ Pattern · 2023" or "Adaptive Practice") — never include field names like questionType="mcq".',
       'Return strictly valid JSON matching the requested schema.',
     ].join(' ');
 
@@ -409,10 +422,10 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
       .join('\n\n');
 
     const interaction = await ai.interactions.create({
-      model: MODEL_NAME,
+      model: params.fastStart ? FAST_MODEL_NAME : MODEL_NAME,
       input: userPrompt,
       system_instruction: systemInstruction,
-      generation_config: { thinking_level: 'low' },
+      generation_config: { thinking_level: params.fastStart ? 'minimal' : 'low' },
       store: false,
       response_format: {
         type: 'text',

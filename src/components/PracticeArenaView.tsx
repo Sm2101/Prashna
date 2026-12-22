@@ -51,6 +51,18 @@ interface PracticeArenaViewProps {
 
 type QuestionAnswerState = SavedAnswerState;
 
+function cleanSourceLabel(raw?: string): string {
+  if (!raw) return 'Exam Practice';
+  const cleaned = raw
+    .replace(/\bquestion\s*type\s*=\s*["']?[^"'\s)]+["']?/gi, '')
+    .replace(/\bsourceType\s*=\s*["']?[^"'\s)]+["']?/gi, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,.)])/g, '$1')
+    .trim();
+  return cleaned || 'Exam Practice';
+}
+
 function gradeQuestion(
   question: GeneratedQuestion,
   answerRaw: string,
@@ -146,6 +158,7 @@ export function PracticeArenaView({
   const prefetchingRef = useRef(false);
   const initializedRef = useRef(false);
   const initialPrefetchDoneRef = useRef(false);
+  const sessionPromiseRef = useRef<Promise<string> | null>(null);
 
   useEffect(() => {
     profileRef.current = profile;
@@ -204,18 +217,19 @@ export function PracticeArenaView({
         return;
       }
 
-      // 3. Near-instant start: fetch first 2 questions with fastStart=true, prefetch the rest in background
-      const initialCount = isEndless
-        ? 2
-        : Math.min(2, Math.max(1, config.targetCount));
-      const [{ questions: batch }, createdId] = await Promise.all([
-        generateQuestionBatch(config, initialCount, [], true),
-        createPracticeSession(profileRef.current.uid, config).catch(() => ''),
-      ]);
+      // 3. Near-instant start: fetch Question 1 first (minimal-thinking fast model) without blocking on Firestore
+      const sessPromise = navigator.onLine
+        ? createPracticeSession(profileRef.current.uid, config).catch(() => '')
+        : Promise.resolve('');
+      sessionPromiseRef.current = sessPromise;
+      void sessPromise.then((id) => {
+        if (id) setSessionId(id);
+      });
+
+      const { questions: batch } = await generateQuestionBatch(config, 1, [], true);
 
       saveQuestionsToOfflinePack(config.exam, batch);
 
-      setSessionId(createdId);
       setQuestions(batch);
       const initAnswers: Record<string, QuestionAnswerState> = {};
       for (const q of batch) {
@@ -238,7 +252,7 @@ export function PracticeArenaView({
     } finally {
       setLoadingInitial(false);
     }
-  }, [config, isEndless]);
+  }, [config]);
 
   useEffect(() => {
     if (initializedRef.current) return;
@@ -351,6 +365,8 @@ export function PracticeArenaView({
     if (submitting || sessionCompleted) return;
     setSubmitting(true);
     try {
+      const effectiveSessionId =
+        sessionId || (sessionPromiseRef.current ? await sessionPromiseRef.current : '');
       for (const q of questions) {
         const st = answers[q.id];
         if (st?.submitted) continue;
@@ -372,10 +388,10 @@ export function PracticeArenaView({
         };
         countersRef.current = nextCounters;
 
-        if (sessionId && navigator.onLine && !config.isOfflinePack) {
+        if (effectiveSessionId && navigator.onLine && !config.isOfflinePack) {
           const { updatedProfile } = await recordQuestionAttempt({
             uid: profileRef.current.uid,
-            sessionId,
+            sessionId: effectiveSessionId,
             question: q,
             studentAnswer: st?.draft ?? '',
             result,
@@ -400,8 +416,8 @@ export function PracticeArenaView({
         }));
       }
 
-      if (sessionId && navigator.onLine && !config.isOfflinePack) {
-        await finalizePracticeSession(profileRef.current.uid, sessionId, countersRef.current);
+      if (effectiveSessionId && navigator.onLine && !config.isOfflinePack) {
+        await finalizePracticeSession(profileRef.current.uid, effectiveSessionId, countersRef.current);
       }
       if (shouldAutoSave) clearSavedSession(profileRef.current.uid);
       setSessionCompleted(true);
@@ -580,10 +596,12 @@ export function PracticeArenaView({
       setSubmitting(true);
       setErrorMsg('');
       try {
-        if (sessionId && navigator.onLine && !config.isOfflinePack) {
+        const effectiveSessionId =
+          sessionId || (sessionPromiseRef.current ? await sessionPromiseRef.current : '');
+        if (effectiveSessionId && navigator.onLine && !config.isOfflinePack) {
           const { updatedProfile } = await recordQuestionAttempt({
             uid: profileRef.current.uid,
-            sessionId,
+            sessionId: effectiveSessionId,
             question: currentQuestion,
             studentAnswer,
             result,
@@ -640,9 +658,11 @@ export function PracticeArenaView({
       await finishTimedTest();
       return;
     }
-    if (sessionId && !sessionCompleted && navigator.onLine && !config.isOfflinePack) {
+    const effectiveSessionId =
+      sessionId || (sessionPromiseRef.current ? await sessionPromiseRef.current : '');
+    if (effectiveSessionId && !sessionCompleted && navigator.onLine && !config.isOfflinePack) {
       try {
-        await finalizePracticeSession(profileRef.current.uid, sessionId, countersRef.current);
+        await finalizePracticeSession(profileRef.current.uid, effectiveSessionId, countersRef.current);
       } catch {
         // Proceed to summary even if already finalized
       }
@@ -773,7 +793,7 @@ export function PracticeArenaView({
           <div className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
             <Loader2 className="w-4 h-4 animate-spin text-blue-700" />
             <span>
-              Preparing your first {examSpec.shortName} questions — remaining load in background...
+              Preparing Question 1 ({examSpec.shortName}) — the rest load in background...
             </span>
           </div>
           <div className="h-4 w-1/3 bg-slate-100 rounded skeleton-pulse" />
@@ -1074,7 +1094,7 @@ export function PracticeArenaView({
               <p className="text-xs text-slate-500">
                 {currentQuestion.questionType === 'mcq' ? 'Multiple Choice' : 'Numerical Value'}
                 {' · '}
-                {currentQuestion.sourceLabel}
+                {cleanSourceLabel(currentQuestion.sourceLabel)}
                 {' · '}
                 <span className="capitalize">{currentQuestion.difficulty}</span>
               </p>

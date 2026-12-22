@@ -577,7 +577,7 @@ function ReplyThread({
           maxLength={2000}
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          placeholder="Write a reply, shortcut, or LaTeX formula like $x^2 + 1$..."
+          placeholder="Write a reply, shortcut, or step-by-step explanation..."
           className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30"
         />
 
@@ -921,7 +921,7 @@ export function CommunityView({
           maxLength={2500}
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          placeholder={`Share a ${dept.shortName} doubt, solution photo, voice note, or math formula like $\\frac{a}{b}$...`}
+          placeholder={`Share a ${dept.shortName} doubt, solution photo, voice note, or study tip...`}
           className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 resize-y"
         />
 
