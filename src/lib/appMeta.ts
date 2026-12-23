@@ -15,7 +15,8 @@ export const APP_CREDIT_TEXT = 'Made with ❣️ by SUMIT in INDIA';
  * Direct download URL for the signed Android APK (e.g. from GitHub Releases or '/prashna.apk').
  * Leave empty to show browser PWA install instructions only.
  */
-export const ANDROID_APK_URL = '';
+export const ANDROID_APK_URL =
+  'https://github.com/Sm2101/Prashna/releases/download/v2.2.0/Prashna.apk';
 
 export function getCopyrightLabel(now: Date = new Date()): string {
   const currentYear = now.getFullYear();
