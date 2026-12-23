@@ -11,6 +11,12 @@ export const APP_VERSION = 'v2.2.0';
 export const APP_CREATED_YEAR = 2026;
 export const APP_CREDIT_TEXT = 'Made with ❣️ by SUMIT in INDIA';
 
+/**
+ * Direct download URL for the signed Android APK (e.g. from GitHub Releases or '/prashna.apk').
+ * Leave empty to show browser PWA install instructions only.
+ */
+export const ANDROID_APK_URL = '';
+
 export function getCopyrightLabel(now: Date = new Date()): string {
   const currentYear = now.getFullYear();
   if (currentYear <= APP_CREATED_YEAR) {

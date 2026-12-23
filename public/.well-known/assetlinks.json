@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.sumit.prashna",
+      "sha256_cert_fingerprints": [
+        "71:9B:9E:DA:BC:55:C6:F1:E1:54:47:37:43:C4:7C:DB:1A:5D:11:65:72:61:E6:F2:A2:E6:79:DB:68:56:A1:89"
+      ]
+    }
+  }
+]

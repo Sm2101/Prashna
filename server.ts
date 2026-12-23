@@ -634,6 +634,20 @@ app.post('/api/questions/explain', async (req: Request, res: Response) => {
 });
 
 async function startServer() {
+  // Always serve Android Digital Asset Links directly (Express ignores dotfiles by default)
+  app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
+    const prodFile = path.resolve(__dirname, 'dist', '.well-known', 'assetlinks.json');
+    const pubFile = path.resolve(__dirname, 'public', '.well-known', 'assetlinks.json');
+    const targetFile = fs.existsSync(prodFile) ? prodFile : pubFile;
+    if (fs.existsSync(targetFile)) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.sendFile(targetFile);
+    } else {
+      res.status(404).json([]);
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -648,6 +662,9 @@ async function startServer() {
           if (filePath.endsWith('.webmanifest')) {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.endsWith('.apk')) {
+            res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+            res.setHeader('Content-Disposition', 'attachment; filename="Prashna.apk"');
           } else if (
             filePath.endsWith('sw.js') ||
             filePath.endsWith('registerSW.js') ||
@@ -660,7 +677,7 @@ async function startServer() {
       })
     );
     app.get(/^(?!\/api\/).*/, (req: Request, res: Response) => {
-      if (/\.(?:js|mjs|css|png|jpg|jpeg|svg|ico|json|webmanifest|map|woff2?)$/i.test(req.path)) {
+      if (/\.(?:js|mjs|css|png|jpg|jpeg|svg|ico|json|webmanifest|map|woff2?|apk)$/i.test(req.path)) {
         res.status(404).send('Asset not found.');
         return;
       }

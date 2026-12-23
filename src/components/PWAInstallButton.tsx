@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, Monitor, Share, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { ANDROID_APK_URL } from '../lib/appMeta';
 
 interface PWAInstallButtonProps {
   variant: 'header' | 'sidebar';
@@ -17,8 +18,10 @@ export function PWAInstallButton({ variant, onAfterClick }: PWAInstallButtonProp
     return null;
   }
 
+  const hasApk = ANDROID_APK_URL.trim().length > 0;
+
   const handleClick = async () => {
-    if (isInstallable) {
+    if (isInstallable && !(isAndroid && hasApk)) {
       await install();
       onAfterClick?.();
       return;
@@ -90,18 +93,35 @@ export function PWAInstallButton({ variant, onAfterClick }: PWAInstallButtonProp
                     <Smartphone className="w-4 h-4 text-blue-700" />
                     Android (Chrome / Edge)
                   </p>
+                  {hasApk && (
+                    <a
+                      href={ANDROID_APK_URL}
+                      download="Prashna.apk"
+                      onClick={() => {
+                        setShowGuide(false);
+                        onAfterClick?.();
+                      }}
+                      className="mt-2 mb-2.5 w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download Android APK
+                    </a>
+                  )}
                   <p className="text-xs leading-relaxed">
-                    Tap the browser menu (<span className="font-semibold text-slate-800">⋮</span>)
+                    {hasApk ? 'Or tap the browser menu (' : 'Tap the browser menu ('}
+                    <span className="font-semibold text-slate-800">⋮</span>)
                     in the top corner, then choose{' '}
                     <span className="font-semibold text-slate-800">Install app</span> or{' '}
                     <span className="font-semibold text-slate-800">Add to Home screen</span>.
                   </p>
-                  <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
-                    If the installed icon closes on launch, uninstall it, clear site data in
-                    Chrome, then pick{' '}
-                    <span className="font-medium text-slate-700">Add to Home screen → Create shortcut</span>{' '}
-                    for a crash-free launcher icon.
-                  </p>
+                  {!hasApk && (
+                    <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                      If the installed icon closes on launch, uninstall it, clear site data in
+                      Chrome, then pick{' '}
+                      <span className="font-medium text-slate-700">Add to Home screen → Create shortcut</span>{' '}
+                      for a crash-free launcher icon.
+                    </p>
+                  )}
                 </div>
 
                 <div

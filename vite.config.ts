@@ -57,8 +57,9 @@ export default defineConfig(() => {
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [
             /^\/api\//,
+            /^\/\.well-known\//,
             /\.webmanifest$/,
-            /\.(?:js|css|png|jpg|jpeg|svg|ico|woff2?)$/i,
+            /\.(?:js|css|png|jpg|jpeg|svg|ico|woff2?|apk)$/i,
           ],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           runtimeCaching: [
