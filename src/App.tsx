@@ -28,6 +28,7 @@ import { PracticeArenaView } from './components/PracticeArenaView';
 import { PracticeHubView } from './components/PracticeHubView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PyqArchiveView } from './components/PyqArchiveView';
+import { ShareButton } from './components/ShareButton';
 import { EXAM_LIST, getExamSpec } from './data/examCatalog';
 import { useTheme } from './hooks/useTheme';
 import {
@@ -288,6 +289,7 @@ export default function App() {
             <p className="text-xs text-slate-500 truncate">{profile.email}</p>
           </div>
           <PWAInstallButton variant="sidebar" />
+          <ShareButton variant="sidebar" />
           <button
             onClick={() => void handleSignOut()}
             className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition-colors"
@@ -353,6 +355,10 @@ export default function App() {
             </nav>
             <div className="p-4 border-t border-slate-200 space-y-2">
               <PWAInstallButton
+                variant="sidebar"
+                onAfterClick={() => setMobileMenuOpen(false)}
+              />
+              <ShareButton
                 variant="sidebar"
                 onAfterClick={() => setMobileMenuOpen(false)}
               />

@@ -18,6 +18,7 @@ import {
 } from 'recharts';
 import { EXAM_LIST, getExamSpec } from '../data/examCatalog';
 import { fetchSessionAttempts } from '../lib/db';
+import { MathText } from './MathText';
 import type {
   AttemptRecord,
   ExamId,
@@ -206,11 +207,14 @@ export function AnalyticsView({
                   tickLine={false}
                 />
                 <Tooltip
+                  cursor={{ fill: 'rgba(148, 163, 184, 0.14)' }}
                   formatter={(value: unknown) => [`${value}%`, 'Accuracy']}
                   contentStyle={{
                     borderRadius: '8px',
-                    border: '1px solid #E2E8F0',
+                    border: '1px solid #cbd5e1',
                     fontSize: '12px',
+                    backgroundColor: '#ffffff',
+                    color: '#0f172a',
                   }}
                 />
                 <Bar dataKey="accuracy" radius={[6, 6, 0, 0]} maxBarSize={56}>
@@ -290,9 +294,11 @@ export function AnalyticsView({
                     stat.attempts > 0 ? Math.round(stat.totalTimeMs / stat.attempts / 1000) : 0;
                   return (
                     <tr key={stat.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-4 font-medium text-slate-900">{stat.topic}</td>
+                      <td className="py-3 px-4 font-medium text-slate-900">
+                        <MathText text={stat.topic} />
+                      </td>
                       <td className="py-3 px-4 text-slate-600 text-xs">
-                        {stat.subject} · {stat.chapter}
+                        {stat.subject} · <MathText text={stat.chapter} />
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
                         {stat.attempts}

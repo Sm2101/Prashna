@@ -679,3 +679,50 @@ html[data-theme="dark"] .hover\:text-blue-800:hover,
 html[data-theme="midnight"] .hover\:text-blue-800:hover {
   color: #bfdbfe;
 }
+
+/* Recharts dark/midnight/sepia chart contrast */
+html[data-theme="dark"] .recharts-cartesian-grid line,
+html[data-theme="midnight"] .recharts-cartesian-grid line {
+  stroke: #24324d;
+}
+
+html[data-theme="dark"] .recharts-cartesian-axis-line,
+html[data-theme="midnight"] .recharts-cartesian-axis-line {
+  stroke: #334155;
+}
+
+html[data-theme="dark"] .recharts-cartesian-axis-tick-value,
+html[data-theme="midnight"] .recharts-cartesian-axis-tick-value {
+  fill: #94a3b8;
+}
+
+html[data-theme="dark"] .recharts-default-tooltip {
+  background-color: #162138 !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+}
+
+html[data-theme="midnight"] .recharts-default-tooltip {
+  background-color: #111829 !important;
+  border-color: #293654 !important;
+  color: #f4f6fc !important;
+}
+
+html[data-theme="dark"] .recharts-tooltip-label,
+html[data-theme="dark"] .recharts-tooltip-item,
+html[data-theme="midnight"] .recharts-tooltip-label,
+html[data-theme="midnight"] .recharts-tooltip-item {
+  color: #f1f5f9 !important;
+}
+
+html[data-theme="sepia"] .recharts-default-tooltip {
+  background-color: #fcf8ef !important;
+  border-color: #cbbeaa !important;
+  color: #2c241b !important;
+}
+
+html[data-theme="sepia"] .recharts-tooltip-label,
+html[data-theme="sepia"] .recharts-tooltip-item {
+  color: #2c241b !important;
+}
+

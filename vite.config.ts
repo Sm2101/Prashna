@@ -58,6 +58,8 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [
             /^\/api\//,
             /^\/\.well-known\//,
+            /^\/robots\.txt$/,
+            /^\/sitemap\.xml$/,
             /\.webmanifest$/,
             /\.(?:js|css|png|jpg|jpeg|svg|ico|woff2?|apk)$/i,
           ],

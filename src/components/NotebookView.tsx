@@ -268,8 +268,8 @@ export function NotebookView({
                 >
                   <div className="space-y-1.5 min-w-0">
                     <p className="text-xs text-slate-500">
-                      {getExamSpec(entry.exam).shortName} · {entry.subject} · {entry.chapter} ·{' '}
-                      {entry.topic} ·{' '}
+                      {getExamSpec(entry.exam).shortName} · {entry.subject} ·{' '}
+                      <MathText text={entry.chapter} /> · <MathText text={entry.topic} /> ·{' '}
                       <span
                         className={
                           entry.reason === 'wrong_answer' ? 'text-red-700 font-medium' : 'text-blue-700 font-medium'

@@ -53,7 +53,7 @@ const FAQ_ITEMS: FaqItem[] = [
     category: 'Practice & Speed',
     question: 'How does near-instant practice start work?',
     answer:
-      'When you launch a session, Prashna grabs your first 2 questions immediately without waiting for the full web-search pass, then quietly prefetches the rest of your set in the background while you solve Question 1.',
+      'When you launch a session, Prashna generates Question 1 immediately with a fast minimal-thinking model without waiting on session setup, then quietly prefetches the rest of your set in the background while you solve.',
   },
   {
     id: 'shortcuts_resume',
