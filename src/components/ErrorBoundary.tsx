@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { AppFooter } from './AppFooter';
 
 interface State {
   hasError: boolean;
@@ -33,23 +34,26 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
       }
 
       return (
-        <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center">
-            <div className="w-10 h-10 rounded-lg bg-red-50 text-red-600 flex items-center justify-center mx-auto mb-4">
-              <AlertTriangle className="w-5 h-5" />
+        <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
+          <div className="flex-1 flex items-center justify-center px-6">
+            <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center">
+              <div className="w-10 h-10 rounded-lg bg-red-50 text-red-600 flex items-center justify-center mx-auto mb-4">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <h1 className="font-display text-lg font-semibold text-slate-900 mb-2">
+                Unable to load workspace
+              </h1>
+              <p className="text-sm text-slate-600 leading-relaxed mb-6">{friendly}</p>
+              <button
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <RotateCcw className="w-4 h-4" />
+                Reload Prashna
+              </button>
             </div>
-            <h1 className="font-display text-lg font-semibold text-slate-900 mb-2">
-              Unable to load workspace
-            </h1>
-            <p className="text-sm text-slate-600 leading-relaxed mb-6">{friendly}</p>
-            <button
-              onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
-            >
-              <RotateCcw className="w-4 h-4" />
-              Reload Prashna
-            </button>
           </div>
+          <AppFooter />
         </div>
       );
     }

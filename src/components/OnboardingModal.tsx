@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check } from 'lucide-react';
 import { EXAM_LIST, STUDENT_CLASSES } from '../data/examCatalog';
+import { AppFooter } from './AppFooter';
 import type { ExamId, StudentClass, UserProfile } from '../types/exam';
 
 interface OnboardingModalProps {
@@ -62,8 +63,9 @@ export function OnboardingModal({ profile, onComplete }: OnboardingModalProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
-      <div className="max-w-2xl w-full bg-white border border-slate-200 rounded-xl p-8">
+    <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div className="max-w-2xl w-full bg-white border border-slate-200 rounded-xl p-8">
         <div className="mb-6">
           <p className="text-xs font-medium text-blue-700 mb-1">Welcome to Prashna</p>
           <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
@@ -184,7 +186,9 @@ export function OnboardingModal({ profile, onComplete }: OnboardingModalProps) {
             </button>
           </div>
         </form>
+        </div>
       </div>
+      <AppFooter />
     </div>
   );
 }

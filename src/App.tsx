@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnalyticsView } from './components/AnalyticsView';
+import { AppFooter } from './components/AppFooter';
 import { CommunityView } from './components/CommunityView';
 import { DashboardView } from './components/DashboardView';
 import { HelpView } from './components/HelpView';
@@ -196,11 +197,14 @@ export default function App() {
 
   if (!authReady || profileLoading) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center">
-        <div className="flex items-center gap-2.5 text-sm text-slate-600">
-          <Loader2 className="w-4 h-4 animate-spin text-blue-700" />
-          <span>Loading Prashna...</span>
+      <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
+        <div className="flex-1 flex items-center justify-center">
+          <div className="flex items-center gap-2.5 text-sm text-slate-600">
+            <Loader2 className="w-4 h-4 animate-spin text-blue-700" />
+            <span>Loading Prashna...</span>
+          </div>
         </div>
+        <AppFooter />
       </div>
     );
   }
@@ -476,6 +480,7 @@ export default function App() {
             />
           )}
         </main>
+        <AppFooter />
       </div>
       <OfflineIndicator />
     </div>

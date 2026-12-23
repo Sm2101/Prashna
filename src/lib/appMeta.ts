@@ -1,0 +1,20 @@
+/**
+ * Centralized app version & copyright metadata.
+ * Bump APP_VERSION on every major update:
+ * - v1.0.0: Initial Prashna release (Daily practice, PYQ Archive, Analytics, Notebook)
+ * - v1.5.0: Installable PWA, multi-theme mode, Leaderboard, and Help tab
+ * - v2.0.0: 13-feature upgrade (KaTeX math, Community votes/Best Solution, Admin Inbox, Offline Pack, PDF sheet)
+ * - v2.1.0: Dark/Midnight contrast overhaul, LaTeX sanitizer, and minimal-thinking fast start
+ * - v2.2.0: Android PWA launch stability fix & global credit/version/copyright footer
+ */
+export const APP_VERSION = 'v2.2.0';
+export const APP_CREATED_YEAR = 2026;
+export const APP_CREDIT_TEXT = 'Made with ❣️ by SUMIT in INDIA';
+
+export function getCopyrightLabel(now: Date = new Date()): string {
+  const currentYear = now.getFullYear();
+  if (currentYear <= APP_CREATED_YEAR) {
+    return `© ${APP_CREATED_YEAR} Prashna`;
+  }
+  return `© ${APP_CREATED_YEAR}–${currentYear} Prashna`;
+}

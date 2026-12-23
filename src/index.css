@@ -91,6 +91,7 @@ html[data-theme="dark"] .bg-\[\#F8FAFC\]\/95 {
 }
 
 html[data-theme="dark"] .bg-white,
+html[data-theme="dark"] .bg-white\/70,
 html[data-theme="dark"] .bg-white\/95 {
   background-color: #111a2e;
 }
@@ -244,6 +245,7 @@ html[data-theme="sepia"] .bg-\[\#F8FAFC\]\/95 {
 }
 
 html[data-theme="sepia"] .bg-white,
+html[data-theme="sepia"] .bg-white\/70,
 html[data-theme="sepia"] .bg-white\/95 {
   background-color: #fcf8ef;
 }
@@ -346,6 +348,7 @@ html[data-theme="midnight"] .bg-\[\#F8FAFC\]\/95 {
 }
 
 html[data-theme="midnight"] .bg-white,
+html[data-theme="midnight"] .bg-white\/70,
 html[data-theme="midnight"] .bg-white\/95 {
   background-color: #0c1220;
 }

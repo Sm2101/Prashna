@@ -12,17 +12,20 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
+        includeAssets: ['apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
           name: 'Prashna — Daily Exam Practice',
           short_name: 'Prashna',
           description:
             'Daily practice, PYQ archives, weak-area analytics, and student community for JEE, NEET, CBSE & CUET.',
+          lang: 'en-IN',
+          categories: ['education'],
           theme_color: '#1D4ED8',
           background_color: '#F8FAFC',
           display: 'standalone',
-          orientation: 'portrait-primary',
+          display_override: ['standalone', 'minimal-ui'],
+          prefer_related_applications: false,
           start_url: '/',
           scope: '/',
           icons: [
@@ -47,8 +50,16 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//],
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          globPatterns: ['**/*.{js,css,html,png,svg,woff,woff2}'],
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /\.webmanifest$/,
+            /\.(?:js|css|png|jpg|jpeg|svg|ico|woff2?)$/i,
+          ],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           runtimeCaching: [
             {

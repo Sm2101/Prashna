@@ -9,6 +9,7 @@ import {
   Timer,
 } from 'lucide-react';
 import { EXAM_LIST } from '../data/examCatalog';
+import { AppFooter } from './AppFooter';
 import { OfflineIndicator } from './OfflineIndicator';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -367,12 +368,13 @@ export function LandingView({ onSignIn, authLoading, authError }: LandingViewPro
         </section>
       </main>
 
-      <footer className="border-t border-slate-200 py-8">
-        <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+      <div className="border-t border-slate-200 py-5">
+        <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
           <span>Prashna · Daily exam preparation workspace</span>
           <span>Official references linked to NTA, IIT JEE Advanced, and CBSE portals</span>
         </div>
-      </footer>
+      </div>
+      <AppFooter />
       <OfflineIndicator />
     </div>
   );

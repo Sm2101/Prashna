@@ -96,6 +96,12 @@ export function PWAInstallButton({ variant, onAfterClick }: PWAInstallButtonProp
                     <span className="font-semibold text-slate-800">Install app</span> or{' '}
                     <span className="font-semibold text-slate-800">Add to Home screen</span>.
                   </p>
+                  <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                    If the installed icon closes on launch, uninstall it, clear site data in
+                    Chrome, then pick{' '}
+                    <span className="font-medium text-slate-700">Add to Home screen → Create shortcut</span>{' '}
+                    for a crash-free launcher icon.
+                  </p>
                 </div>
 
                 <div
