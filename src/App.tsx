@@ -4,6 +4,7 @@ import {
   BarChart3,
   Bookmark,
   BookOpenCheck,
+  ClipboardCheck,
   Globe,
   HelpCircle,
   LayoutDashboard,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { AnalyticsView } from './components/AnalyticsView';
 import { AppFooter } from './components/AppFooter';
+import { CbtSimulatorView } from './components/CbtSimulatorView';
 import { CommunityView } from './components/CommunityView';
 import { DashboardView } from './components/DashboardView';
 import { HelpView } from './components/HelpView';
@@ -29,6 +31,8 @@ import { PracticeHubView } from './components/PracticeHubView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PyqArchiveView } from './components/PyqArchiveView';
 import { ShareButton } from './components/ShareButton';
+import { TestsHubView } from './components/TestsHubView';
+import type { CbtLaunchConfig } from './data/cbtCatalog';
 import { EXAM_LIST, getExamSpec } from './data/examCatalog';
 import { useTheme } from './hooks/useTheme';
 import {
@@ -50,11 +54,12 @@ import type {
   UserProfile,
 } from './types/exam';
 
-type WorkspaceTab = 'overview' | 'practice' | 'pyq' | 'community' | 'leaderboard' | 'analytics' | 'notebook' | 'help';
+type WorkspaceTab = 'overview' | 'practice' | 'tests' | 'pyq' | 'community' | 'leaderboard' | 'analytics' | 'notebook' | 'help';
 
 const NAV_ITEMS: { id: WorkspaceTab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'practice', label: 'Practice', icon: BookOpenCheck },
+  { id: 'tests', label: 'Tests', icon: ClipboardCheck },
   { id: 'pyq', label: 'PYQ Archive', icon: Globe },
   { id: 'community', label: 'Community', icon: Users },
   { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
@@ -79,6 +84,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [activeSessionConfig, setActiveSessionConfig] = useState<PracticeConfig | null>(null);
+  const [activeCbtConfig, setActiveCbtConfig] = useState<CbtLaunchConfig | null>(null);
   const [communityDraft, setCommunityDraft] = useState<CommunityDraft | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { theme, currentSpec, nextSpec, cycleTheme } = useTheme();
@@ -108,6 +114,7 @@ export default function App() {
         setSessions([]);
         setBookmarks([]);
         setActiveSessionConfig(null);
+        setActiveCbtConfig(null);
         return;
       }
 
@@ -147,6 +154,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     setActiveSessionConfig(null);
+    setActiveCbtConfig(null);
     await signOut(auth);
   };
 
@@ -189,6 +197,20 @@ export default function App() {
     setActiveTab('overview');
   };
 
+  const handleLaunchCbt = (config: CbtLaunchConfig) => {
+    setActiveSessionConfig(null);
+    setActiveCbtConfig(config);
+    setMobileMenuOpen(false);
+  };
+
+  const handleExitCbt = async (refreshData: boolean) => {
+    setActiveCbtConfig(null);
+    if (refreshData && user) {
+      await loadWorkspaceData(user.uid);
+    }
+    setActiveTab('tests');
+  };
+
   const handleAskInCommunity = (draft: CommunityDraft) => {
     setActiveSessionConfig(null);
     setCommunityDraft(draft);
@@ -222,6 +244,17 @@ export default function App() {
 
   if (!profile.onboardingComplete) {
     return <OnboardingModal profile={profile} onComplete={handleOnboardingComplete} />;
+  }
+
+  if (activeCbtConfig) {
+    return (
+      <CbtSimulatorView
+        profile={profile}
+        config={activeCbtConfig}
+        onExit={(refresh) => void handleExitCbt(refresh)}
+        onProfileUpdated={(next) => setProfile(next)}
+      />
+    );
   }
 
   const activeNavLabel = NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Overview';
@@ -446,6 +479,13 @@ export default function App() {
               topicStats={topicStats}
               onStartSession={handleStartSession}
               onChangeExam={(exam) => void handleChangeExam(exam)}
+            />
+          ) : activeTab === 'tests' ? (
+            <TestsHubView
+              uid={user.uid}
+              activeExam={profile.activeExam}
+              onChangeExam={(exam) => void handleChangeExam(exam)}
+              onLaunchCbt={handleLaunchCbt}
             />
           ) : activeTab === 'pyq' ? (
             <PyqArchiveView

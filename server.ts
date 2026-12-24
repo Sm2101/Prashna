@@ -633,6 +633,220 @@ app.post('/api/questions/explain', async (req: Request, res: Response) => {
   }
 });
 
+const cbtSectionSchema = z.object({
+  exam: z.enum(['jee_main', 'jee_advanced', 'neet_ug', 'cbse_12', 'cbse_10', 'cuet_ug']),
+  year: z.number().int().min(2015).max(2026),
+  shiftLabel: z.string().max(120),
+  presetId: z.string().max(80),
+  sectionId: z.string().max(60),
+  sectionLabel: z.string().max(60),
+  subject: z.string().max(80),
+  count: z.number().int().min(1).max(20),
+  includeNumerical: z.boolean().default(false),
+  fast: z.boolean().optional().default(false),
+});
+
+interface CachedCbtEntry {
+  createdAt: number;
+  questions: ReturnType<typeof sanitizeQuestionBatch>;
+  citations: ExtractedCitation[];
+}
+
+const CBT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const cbtSectionCache = new Map<string, CachedCbtEntry>();
+const cbtGroundingCache = new Map<string, { createdAt: number; notes: string; citations: ExtractedCitation[] }>();
+
+function pruneCache<T extends { createdAt: number }>(map: Map<string, T>, maxSize: number) {
+  const now = Date.now();
+  for (const [k, v] of map.entries()) {
+    if (now - v.createdAt > CBT_CACHE_TTL_MS) map.delete(k);
+  }
+  while (map.size > maxSize) {
+    const firstKey = map.keys().next().value;
+    if (!firstKey) break;
+    map.delete(firstKey);
+  }
+}
+
+app.post('/api/cbt/section', async (req: Request, res: Response) => {
+  const parsed = cbtSectionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid CBT paper parameters.', details: parsed.error.flatten() });
+    return;
+  }
+
+  const params = parsed.data;
+  const cacheKey = `${params.presetId}|${params.sectionId}|${params.count}`;
+  const cached = cbtSectionCache.get(cacheKey);
+  if (cached && Date.now() - cached.createdAt < CBT_CACHE_TTL_MS && cached.questions.length > 0) {
+    res.json({
+      questions: cached.questions,
+      citations: cached.citations,
+      cached: true,
+    });
+    return;
+  }
+
+  try {
+    const ai = getAiClient();
+    const examLabel = EXAM_NAMES[params.exam] ?? params.exam;
+
+    // Grounded web lookup once per (presetId, sectionId) — cached across all students!
+    const groundKey = `${params.presetId}|${params.sectionId}`;
+    let groundingNotes = '';
+    let citations: ExtractedCitation[] = [];
+    const cachedGround = cbtGroundingCache.get(groundKey);
+    if (cachedGround && Date.now() - cachedGround.createdAt < CBT_CACHE_TTL_MS) {
+      groundingNotes = cachedGround.notes;
+      citations = cachedGround.citations;
+    } else if (!params.fast) {
+      try {
+        const searchPrompt = [
+          `Search official previous year question paper records for ${examLabel} ${params.year} (${params.shiftLabel})`,
+          `section ${params.sectionLabel} (${params.subject})`,
+          `(${EXAM_PORTAL_HINTS[params.exam] || 'official NTA IIT CBSE archive'}).`,
+          'List 4-6 real topics, exact question concepts, numerical types, or recalled question patterns asked in that year and section.',
+        ].join(' ');
+        const searchInteraction = await ai.interactions.create({
+          model: MODEL_NAME,
+          input: searchPrompt,
+          tools: [{ type: 'google_search' }],
+          generation_config: { thinking_level: 'low' },
+          store: false,
+        });
+        groundingNotes = (searchInteraction.output_text ?? '').slice(0, 2200);
+        citations = extractUrlCitations(searchInteraction);
+        pruneCache(cbtGroundingCache, 180);
+        cbtGroundingCache.set(groundKey, { createdAt: Date.now(), notes: groundingNotes, citations });
+      } catch (searchErr) {
+        if (isAuthOrKeyError(searchErr)) throw searchErr;
+        console.warn('CBT grounding skipped:', formatLogError(searchErr));
+      }
+    }
+
+    const numCount = params.includeNumerical ? Math.min(3, Math.max(1, Math.round(params.count * 0.25))) : 0;
+    const mcqCount = params.count - numCount;
+    const typeRule =
+      numCount > 0
+        ? `Include ${mcqCount} single-choice MCQ questions (questionType="mcq" with exactly 4 distinct options, NO A./B./C./D. prefixes, correctAnswer matching the exact winning option text) followed by ${numCount} numerical value questions (questionType="numerical", options=[], clean numeric string correctAnswer, unit, tolerance).`
+        : `Every question MUST be single-choice MCQ (questionType="mcq" with exactly 4 distinct options, NO A./B./C./D. prefixes, correctAnswer matching the exact winning option text).`;
+
+    const branchNote =
+      params.sectionId === 'botany'
+        ? 'Focus strictly on Botany (plant biology, plant physiology, genetics, ecology, biotechnology).'
+        : params.sectionId === 'zoology'
+        ? 'Focus strictly on Zoology (human physiology, animal kingdom, reproduction, health, evolution).'
+        : `Focus strictly on ${params.subject}.`;
+
+    const systemInstruction = [
+      `You are assembling an authentic ${examLabel} ${params.year} (${params.shiftLabel}) Computer-Based Test section: ${params.sectionLabel}.`,
+      branchNote,
+      'Match the exact difficulty, syllabus weightage, and style of that year\'s official paper.',
+      'Double-check EVERY calculation, sign, unit, and answer key BEFORE outputting.',
+      'Wrap all math/chemistry expressions cleanly inside single $...$ (e.g., $\\frac{a}{b}$, $x^2$, $\\sqrt{3}$) — never output bare un-delimited LaTeX.',
+      `Set sourceType="pyq" and sourceLabel="${examLabel} ${params.year} · ${params.sectionLabel}".`,
+      'Return strictly valid JSON.',
+    ].join(' ');
+
+    const userPrompt = [
+      `Produce exactly ${params.count} distinct exam-hall questions for ${examLabel} ${params.year} (${params.shiftLabel}) — Section: ${params.sectionLabel}.`,
+      typeRule,
+      groundingNotes ? `Reference notes from web search on ${params.year} paper:\n${groundingNotes}` : '',
+      'Each question requires: subject, chapter, topic, questionType, sourceType, sourceLabel, difficulty, prompt, options, correctAnswer, tolerance, unit, hint, explanation.',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const interaction = await ai.interactions.create({
+      model: params.fast ? FAST_MODEL_NAME : MODEL_NAME,
+      input: userPrompt,
+      system_instruction: systemInstruction,
+      generation_config: { thinking_level: params.fast ? 'minimal' : 'low' },
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            questions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  subject: { type: 'string' },
+                  chapter: { type: 'string' },
+                  topic: { type: 'string' },
+                  questionType: { type: 'string', enum: ['mcq', 'numerical'] },
+                  sourceType: { type: 'string', enum: ['pyq', 'generated'] },
+                  sourceLabel: { type: 'string' },
+                  difficulty: { type: 'string', enum: ['foundation', 'exam', 'challenge'] },
+                  prompt: { type: 'string' },
+                  options: { type: 'array', items: { type: 'string' } },
+                  correctAnswer: { type: 'string' },
+                  tolerance: { type: 'number' },
+                  unit: { type: 'string' },
+                  hint: { type: 'string' },
+                  explanation: { type: 'string' },
+                },
+                required: [
+                  'subject',
+                  'chapter',
+                  'topic',
+                  'questionType',
+                  'sourceType',
+                  'sourceLabel',
+                  'difficulty',
+                  'prompt',
+                  'options',
+                  'correctAnswer',
+                  'hint',
+                  'explanation',
+                ],
+              },
+            },
+          },
+          required: ['questions'],
+        },
+      },
+    });
+
+    const rawText = interaction.output_text?.trim();
+    if (!rawText) {
+      res.status(502).json({ error: 'Empty response received while loading CBT section.' });
+      return;
+    }
+
+    const parsedJson = JSON.parse(rawText) as { questions?: unknown[] };
+    const requestedFormat = numCount > 0 ? 'mixed' : 'mcq';
+    const questions = sanitizeQuestionBatch(
+      Array.isArray(parsedJson.questions) ? parsedJson.questions : [],
+      params.exam,
+      citations,
+      requestedFormat,
+      'pyq'
+    ).map((q) => ({
+      ...q,
+      subject: params.subject,
+      sourceLabel: `${examLabel.replace(/\s*\([^)]+\)/g, '')} ${params.year} · ${params.sectionLabel}`,
+    }));
+
+    if (questions.length === 0) {
+      res.status(502).json({ error: 'Could not prepare questions for this section. Please retry.' });
+      return;
+    }
+
+    pruneCache(cbtSectionCache, 200);
+    cbtSectionCache.set(cacheKey, { createdAt: Date.now(), questions, citations });
+
+    res.json({ questions, citations, cached: false });
+  } catch (err) {
+    console.error('Error building CBT section:', formatLogError(err));
+    const mapped = mapGeminiError(err);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
 async function startServer() {
   // Always serve Android Digital Asset Links directly (Express ignores dotfiles by default)
   app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {

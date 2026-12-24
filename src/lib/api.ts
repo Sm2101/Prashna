@@ -83,3 +83,33 @@ export async function requestConceptExplanation(params: {
   }
   return String(data.explanation ?? '');
 }
+
+export async function fetchCbtSection(params: {
+  exam: ExamId;
+  year: number;
+  shiftLabel: string;
+  presetId: string;
+  sectionId: string;
+  sectionLabel: string;
+  subject: string;
+  count: number;
+  includeNumerical: boolean;
+  fast?: boolean;
+}): Promise<{ questions: GeneratedQuestion[]; citations: CitationSource[]; cached: boolean }> {
+  const res = await fetch('/api/cbt/section', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Could not load ${params.sectionLabel} section.`);
+  }
+  return {
+    questions: (data.questions ?? []) as GeneratedQuestion[],
+    citations: (data.citations ?? []) as CitationSource[],
+    cached: Boolean(data.cached),
+  };
+}
+

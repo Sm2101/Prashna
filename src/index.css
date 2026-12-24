@@ -670,6 +670,12 @@ html[data-theme="midnight"] .text-orange-800 {
   color: #fed7aa;
 }
 
+/* Purple — CBT Answered & Marked for Review */
+html[data-theme="dark"] .text-purple-700,
+html[data-theme="midnight"] .text-purple-700 {
+  color: #d8b4fe;
+}
+
 html[data-theme="dark"] .hover\:text-blue-700:hover,
 html[data-theme="midnight"] .hover\:text-blue-700:hover {
   color: #93c5fd;
