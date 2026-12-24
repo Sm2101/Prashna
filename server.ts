@@ -183,6 +183,9 @@ const generateSchema = z.object({
   subject: z.string().max(80).optional().default(''),
   chapter: z.string().max(120).optional().default(''),
   topic: z.string().max(120).optional().default(''),
+  subjects: z.array(z.string().max(80)).max(8).optional().default([]),
+  chapters: z.array(z.string().max(120)).max(30).optional().default([]),
+  topics: z.array(z.string().max(120)).max(40).optional().default([]),
   questionType: z.enum(['mcq', 'numerical', 'mixed']).default('mixed'),
   sourceMix: z.enum(['all', 'pyq', 'generated']).default('all'),
   difficulty: z.enum(['foundation', 'exam', 'challenge']).default('exam'),
@@ -432,16 +435,25 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
         ? 'Set sourceType="generated" for every question. Create completely original, exam-grade fresh questions with crisp numeric values and unique problem contexts.'
         : 'Blend authentic PYQ-style questions (sourceType="pyq") and fresh adaptive variations (sourceType="generated").';
 
+    const subjectList =
+      params.subjects.length > 0 ? params.subjects : params.subject ? [params.subject] : [];
+    const chapterList =
+      params.chapters.length > 0 ? params.chapters : params.chapter ? [params.chapter] : [];
+    const topicList =
+      params.topics.length > 0 ? params.topics : params.topic ? [params.topic] : [];
+
     const focusBlock =
       params.focusTopics.length > 0
         ? `Prioritize these specific weak topics:\n${params.focusTopics
             .map((t) => `- ${t.subject} > ${t.chapter} > ${t.topic}`)
             .join('\n')}`
         : [
-            params.subject ? `Subject: ${params.subject}` : 'Cover core subjects of the exam fairly.',
-            params.chapter ? `Chapter: ${params.chapter}` : '',
-            params.topic ? `Topic: ${params.topic}` : '',
-            params.seedQuery ? `Specific Focus: ${params.seedQuery}` : '',
+            subjectList.length > 0
+              ? `Subjects (distribute fairly across selected): ${subjectList.join(', ')}`
+              : 'Cover core subjects of the exam fairly.',
+            chapterList.length > 0 ? `Selected Chapters ONLY: ${chapterList.join(', ')}` : '',
+            topicList.length > 0 ? `Specific Topics to emphasize: ${topicList.join(', ')}` : '',
+            params.seedQuery ? `Specific Focus Keyword: ${params.seedQuery}` : '',
           ]
             .filter(Boolean)
             .join('\n');

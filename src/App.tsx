@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   BarChart3,
   Bookmark,
   BookOpenCheck,
+  Check,
   ClipboardCheck,
-  Globe,
   HelpCircle,
   LayoutDashboard,
   Loader2,
-  LogOut,
   Menu,
+  Palette,
   Trophy,
+  User as UserIcon,
   Users,
   X,
 } from 'lucide-react';
@@ -28,8 +29,8 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { OnboardingModal } from './components/OnboardingModal';
 import { PracticeArenaView } from './components/PracticeArenaView';
 import { PracticeHubView } from './components/PracticeHubView';
+import { ProfileView } from './components/ProfileView';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { PyqArchiveView } from './components/PyqArchiveView';
 import { ShareButton } from './components/ShareButton';
 import { TestsHubView } from './components/TestsHubView';
 import type { CbtLaunchConfig } from './data/cbtCatalog';
@@ -54,13 +55,21 @@ import type {
   UserProfile,
 } from './types/exam';
 
-type WorkspaceTab = 'overview' | 'practice' | 'tests' | 'pyq' | 'community' | 'leaderboard' | 'analytics' | 'notebook' | 'help';
+type WorkspaceTab =
+  | 'overview'
+  | 'practice'
+  | 'tests'
+  | 'community'
+  | 'leaderboard'
+  | 'analytics'
+  | 'notebook'
+  | 'help'
+  | 'profile';
 
 const NAV_ITEMS: { id: WorkspaceTab; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'practice', label: 'Practice', icon: BookOpenCheck },
   { id: 'tests', label: 'Tests', icon: ClipboardCheck },
-  { id: 'pyq', label: 'PYQ Archive', icon: Globe },
   { id: 'community', label: 'Community', icon: Users },
   { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
@@ -87,7 +96,21 @@ export default function App() {
   const [activeCbtConfig, setActiveCbtConfig] = useState<CbtLaunchConfig | null>(null);
   const [communityDraft, setCommunityDraft] = useState<CommunityDraft | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { theme, currentSpec, nextSpec, cycleTheme } = useTheme();
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const themeMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const { theme, currentSpec, setTheme, themes } = useTheme();
+
+  useEffect(() => {
+    if (!themeMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+        setThemeMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [themeMenuOpen]);
 
   const loadWorkspaceData = useCallback(async (uid: string) => {
     setDataError('');
@@ -126,9 +149,7 @@ export default function App() {
         await loadWorkspaceData(nextUser.uid);
       } catch (err) {
         setDataError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load your student profile.'
+          err instanceof Error ? err.message : 'Unable to load your student profile.'
         );
       } finally {
         setProfileLoading(false);
@@ -155,6 +176,7 @@ export default function App() {
   const handleSignOut = async () => {
     setActiveSessionConfig(null);
     setActiveCbtConfig(null);
+    setActiveTab('overview');
     await signOut(auth);
   };
 
@@ -237,7 +259,12 @@ export default function App() {
       <LandingView
         onSignIn={handleSignIn}
         authLoading={authLoading}
-        authError={authError || (dataError && user ? 'Signed in, but could not load profile. Ensure your Google email is verified.' : '')}
+        authError={
+          authError ||
+          (dataError && user
+            ? 'Signed in, but could not load profile. Ensure your Google email is verified.'
+            : '')
+        }
       />
     );
   }
@@ -257,7 +284,16 @@ export default function App() {
     );
   }
 
-  const activeNavLabel = NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Overview';
+  const activeNavLabel =
+    activeTab === 'profile'
+      ? 'Profile'
+      : NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? 'Overview';
+
+  const initials = (profile.displayName || 'S')
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex">
@@ -292,7 +328,7 @@ export default function App() {
           </label>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-1">
+        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = !activeSessionConfig && activeTab === item.id;
@@ -316,20 +352,39 @@ export default function App() {
           })}
         </nav>
 
+        {/* Footer: Profile above Install app (Sign out moved inside Profile) */}
         <div className="p-4 border-t border-slate-200 space-y-2.5">
-          <div className="px-1">
-            <p className="text-sm font-medium text-slate-900 truncate">{profile.displayName}</p>
-            <p className="text-xs text-slate-500 truncate">{profile.email}</p>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSessionConfig(null);
+              setActiveTab('profile');
+            }}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
+              !activeSessionConfig && activeTab === 'profile'
+                ? 'bg-blue-50 text-blue-700'
+                : 'hover:bg-slate-50 text-slate-900'
+            }`}
+          >
+            {profile.avatarDataUrl ? (
+              <img
+                src={profile.avatarDataUrl}
+                alt={profile.displayName}
+                className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center text-xs font-bold shrink-0">
+                {initials || <UserIcon className="w-3.5 h-3.5" />}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold truncate">{profile.displayName}</p>
+              <p className="text-[11px] text-slate-500 truncate">Profile &amp; settings</p>
+            </div>
+          </button>
+
           <PWAInstallButton variant="sidebar" />
           <ShareButton variant="sidebar" />
-          <button
-            onClick={() => void handleSignOut()}
-            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-lg transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Sign out
-          </button>
         </div>
       </aside>
 
@@ -364,7 +419,7 @@ export default function App() {
                 ))}
               </select>
             </div>
-            <nav className="flex-1 p-3 space-y-1">
+            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = !activeSessionConfig && activeTab === item.id;
@@ -387,6 +442,20 @@ export default function App() {
               })}
             </nav>
             <div className="p-4 border-t border-slate-200 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSessionConfig(null);
+                  setActiveTab('profile');
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium ${
+                  activeTab === 'profile' ? 'bg-blue-50 text-blue-700' : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <UserIcon className="w-4 h-4" />
+                <span>Profile</span>
+              </button>
               <PWAInstallButton
                 variant="sidebar"
                 onAfterClick={() => setMobileMenuOpen(false)}
@@ -395,13 +464,6 @@ export default function App() {
                 variant="sidebar"
                 onAfterClick={() => setMobileMenuOpen(false)}
               />
-              <button
-                onClick={() => void handleSignOut()}
-                className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 rounded-lg"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Sign out
-              </button>
             </div>
           </div>
         </div>
@@ -409,7 +471,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Quiet single-row workspace header */}
+        {/* Top Title Bar with Theme Switcher + Profile Button */}
         <header className="h-14 lg:h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-20">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -428,18 +490,108 @@ export default function App() {
             </p>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
-            <span className="hidden sm:inline text-xs font-mono text-slate-500 tabular-nums whitespace-nowrap">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <span className="hidden md:inline text-xs font-mono text-slate-500 tabular-nums whitespace-nowrap">
               Streak: {profile.currentStreak}d
             </span>
-            {!activeSessionConfig && activeTab !== 'practice' && (
+
+            {/* Theme Picker Popover (8 themes with swatches) */}
+            <div className="relative" ref={themeMenuRef}>
               <button
-                onClick={() => setActiveTab('practice')}
-                className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap"
+                type="button"
+                onClick={() => setThemeMenuOpen((o) => !o)}
+                aria-label="Change color theme"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
               >
-                New session
+                <span
+                  className="w-3 h-3 rounded-full border shrink-0"
+                  style={{
+                    backgroundColor: currentSpec.swatchAccent,
+                    borderColor: currentSpec.swatchBorder,
+                  }}
+                />
+                <Palette className="w-3.5 h-3.5 text-slate-500 hidden sm:inline" />
+                <span className="hidden sm:inline">{currentSpec.shortLabel}</span>
               </button>
-            )}
+
+              {themeMenuOpen && (
+                <div className="absolute right-0 mt-2 w-60 bg-white border border-slate-200 rounded-xl shadow-lg p-2 z-50">
+                  <p className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-500">
+                    Choose theme
+                  </p>
+                  <div className="space-y-0.5 max-h-80 overflow-y-auto">
+                    {themes.map((t) => {
+                      const active = theme === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            setTheme(t.id);
+                            setThemeMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                            active
+                              ? 'bg-blue-50 text-blue-700'
+                              : 'hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <span
+                            className="w-5 h-5 rounded-md border flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: t.swatchBg,
+                              borderColor: t.swatchBorder,
+                            }}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full"
+                              style={{ backgroundColor: t.swatchAccent }}
+                            />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-xs font-semibold truncate">{t.label}</span>
+                            <span className="block text-[10px] text-slate-500 truncate">
+                              {t.description}
+                            </span>
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Profile Button (replaces New session button in title bar) */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSessionConfig(null);
+                setActiveTab('profile');
+              }}
+              aria-label="Open profile"
+              className={`inline-flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full border text-xs font-medium transition-colors whitespace-nowrap ${
+                !activeSessionConfig && activeTab === 'profile'
+                  ? 'bg-blue-50 border-blue-300 text-blue-700'
+                  : 'bg-slate-50 border-slate-200 text-slate-800 hover:bg-slate-100'
+              }`}
+            >
+              {profile.avatarDataUrl ? (
+                <img
+                  src={profile.avatarDataUrl}
+                  alt={profile.displayName}
+                  className="w-6 h-6 rounded-full object-cover shrink-0"
+                />
+              ) : (
+                <span className="w-6 h-6 rounded-full bg-blue-700 text-white flex items-center justify-center text-[10px] font-bold shrink-0">
+                  {initials || 'S'}
+                </span>
+              )}
+              <span className="hidden sm:inline max-w-[110px] truncate">
+                {profile.displayName.split(/\s+/)[0]}
+              </span>
+            </button>
           </div>
         </header>
 
@@ -468,17 +620,12 @@ export default function App() {
               sessions={sessions}
               onQuickLaunch={handleStartSession}
               onNavigate={(tab) => setActiveTab(tab)}
-              theme={theme}
-              themeLabel={currentSpec.shortLabel}
-              nextThemeLabel={nextSpec.shortLabel}
-              onCycleTheme={cycleTheme}
             />
           ) : activeTab === 'practice' ? (
             <PracticeHubView
               activeExam={profile.activeExam}
               topicStats={topicStats}
               onStartSession={handleStartSession}
-              onChangeExam={(exam) => void handleChangeExam(exam)}
             />
           ) : activeTab === 'tests' ? (
             <TestsHubView
@@ -486,11 +633,6 @@ export default function App() {
               activeExam={profile.activeExam}
               onChangeExam={(exam) => void handleChangeExam(exam)}
               onLaunchCbt={handleLaunchCbt}
-            />
-          ) : activeTab === 'pyq' ? (
-            <PyqArchiveView
-              activeExam={profile.activeExam}
-              onPracticeSimilar={handleStartSession}
             />
           ) : activeTab === 'community' ? (
             <CommunityView
@@ -513,6 +655,12 @@ export default function App() {
             />
           ) : activeTab === 'help' ? (
             <HelpView profile={profile} />
+          ) : activeTab === 'profile' ? (
+            <ProfileView
+              profile={profile}
+              onProfileUpdated={(next) => setProfile(next)}
+              onSignOut={() => void handleSignOut()}
+            />
           ) : (
             <NotebookView
               uid={user.uid}

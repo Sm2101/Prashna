@@ -34,9 +34,14 @@ import {
   finalizePracticeSession,
   recordQuestionAttempt,
 } from '../lib/db';
+import {
+  fetchPaperSectionFromCloud,
+  savePaperSectionToCloud,
+} from '../lib/paperBankDb';
 import { printCbtPaper } from '../lib/printSheet';
 import { MathText } from './MathText';
 import { QuestionDiagram } from './QuestionDiagram';
+import { StudyLoader } from './StudyLoader';
 import type { AttemptResult, GeneratedQuestion, UserProfile } from '../types/exam';
 
 interface CbtSimulatorViewProps {
@@ -119,6 +124,8 @@ export function CbtSimulatorView({
   );
   const [loadingSectionIds, setLoadingSectionIds] = useState<Record<string, boolean>>({});
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [loadPercent, setLoadPercent] = useState(10);
+  const [loadStageText, setLoadStageText] = useState('Checking cloud paper archive...');
   const [errorMsg, setErrorMsg] = useState('');
   const [cachedNotice, setCachedNotice] = useState(false);
 
@@ -215,6 +222,24 @@ export function CbtSimulatorView({
     async (secSpec: CbtLaunchConfig['sections'][number], fast: boolean) => {
       setLoadingSectionIds((prev) => ({ ...prev, [secSpec.id]: true }));
       try {
+        // 1. Check shared Firestore paperBank directory first for instant loads
+        const expectedMin = Math.max(1, Math.min(secSpec.count, Math.floor(secSpec.count * 0.7)));
+        const cloudQuestions = await fetchPaperSectionFromCloud(
+          config.preset.id,
+          secSpec.id,
+          expectedMin
+        );
+        if (cloudQuestions && cloudQuestions.length > 0) {
+          setCachedNotice(true);
+          setSections((prev) =>
+            prev.map((sec) =>
+              sec.id === secSpec.id ? { ...sec, questions: cloudQuestions } : sec
+            )
+          );
+          return cloudQuestions;
+        }
+
+        // 2. Fetch fresh from backend (server also caches 24h)
         const res = await fetchCbtSection({
           exam: config.preset.exam,
           year: config.preset.year,
@@ -233,15 +258,35 @@ export function CbtSimulatorView({
         setSections((prev) =>
           prev.map((sec) => (sec.id === secSpec.id ? { ...sec, questions: res.questions } : sec))
         );
+
+        // 3. Silently contribute generated section to shared cloud directory for everyone else
+        if (res.questions.length > 0 && profileRef.current.uid) {
+          void savePaperSectionToCloud({
+            uid: profileRef.current.uid,
+            meta: {
+              paperId: config.preset.id,
+              exam: config.preset.exam,
+              year: config.preset.year,
+              shiftLabel: config.preset.shiftLabel,
+              totalQuestions: config.lengthOption.totalQuestions,
+              subjects: config.sections.map((s) => s.label),
+            },
+            sectionId: secSpec.id,
+            sectionLabel: secSpec.label,
+            subject: secSpec.subject,
+            questions: res.questions,
+          });
+        }
+
         return res.questions;
       } finally {
         setLoadingSectionIds((prev) => ({ ...prev, [secSpec.id]: false }));
       }
     },
-    [config.preset]
+    [config.lengthOption.totalQuestions, config.preset, config.sections]
   );
 
-  // Initial load: resume saved CBT OR load Section 1 immediately + remaining sections in background
+  // Initial load: resume saved CBT OR load from cloud paper directory (with seamless progress %)
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
@@ -260,23 +305,38 @@ export function CbtSimulatorView({
           const curQ = saved.sections[saved.activeSectionIdx]?.questions[saved.activeQuestionIdx];
           if (curQ) setDraft(saved.responses[curQ.id] ?? '');
           questionStartRef.current = Date.now();
+          setLoadPercent(100);
           setLoadingInitial(false);
           return;
         }
       }
 
       setLoadingInitial(true);
+      setLoadPercent(12);
+      setLoadStageText('Opening exam directory & verifying blueprint...');
       setErrorMsg('');
+
+      // Smooth ambient progress tick while waiting for network response
+      const ticker = window.setInterval(() => {
+        setLoadPercent((prev) => (prev < 82 ? prev + 2 : prev));
+      }, 900);
+
       try {
+        const totalSections = Math.max(1, config.sections.length);
         const firstSec = config.sections[0];
+        setLoadStageText('Arranging question paper, diagrams & answer palette...');
         const firstQuestions = await loadSection(firstSec, false);
+        setLoadPercent(Math.round(Math.max(88, (1 / totalSections) * 100)));
         if (firstQuestions.length > 0) {
           setStatuses((prev) => ({ ...prev, [firstQuestions[0].id]: 'not_answered' }));
         }
+        setLoadStageText('Starting exam timer & locking workspace...');
+        window.clearInterval(ticker);
+        setLoadPercent(100);
         questionStartRef.current = Date.now();
         setLoadingInitial(false);
 
-        // Load remaining sections quietly in sequence to avoid free-tier rate spikes
+        // Fetch remaining sections seamlessly in sequence
         for (let i = 1; i < config.sections.length; i++) {
           const sec = config.sections[i];
           try {
@@ -286,6 +346,7 @@ export function CbtSimulatorView({
           }
         }
       } catch (err) {
+        window.clearInterval(ticker);
         setErrorMsg(
           err instanceof Error ? err.message : 'Unable to prepare this CBT paper right now.'
         );
@@ -752,42 +813,32 @@ export function CbtSimulatorView({
     });
   };
 
-  // Initial loading screen
+  // Initial loading screen with animated vector, % progress & exam tips
   if (loadingInitial) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
-        <div className="bg-[#f28c28] text-white px-6 py-3 font-display font-bold text-sm tracking-wide">
-          {config.preset.title.toUpperCase()} · {config.preset.shiftLabel}
+        <div className="bg-[#f28c28] text-white px-6 py-3 font-display font-bold text-sm tracking-wide flex items-center justify-between gap-2">
+          <span>
+            {config.preset.title.toUpperCase()} · {config.preset.shiftLabel}
+          </span>
+          <span className="text-xs font-mono opacity-90">
+            {config.lengthOption.totalQuestions}Q · {config.lengthOption.durationMinutes} min
+          </span>
         </div>
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
-            <Loader2 className="w-8 h-8 animate-spin text-blue-700 mx-auto" />
-            <div>
-              <h1 className="font-display text-lg font-bold text-slate-900">
-                Preparing Full CBT Exam Paper
-              </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Loading {config.sections[0]?.label} ({config.sections[0]?.count}Q
-                {config.sections[0]?.numericalCount
-                  ? `: ${config.sections[0].mcqCount} MCQ + ${config.sections[0].numericalCount} Numerical`
-                  : ''}
-                ) first — remaining sections load automatically in the background.
-              </p>
-              <p className="text-xs text-slate-500 mt-2">
-                Full-screen exam lock will activate automatically. Exiting fullscreen 3 consecutive
-                times auto-submits the test.
-              </p>
-            </div>
-            <button
-              onClick={() => {
+        <div className="flex-1 flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl">
+            <StudyLoader
+              mode="test"
+              percent={loadPercent}
+              title={`Preparing ${config.preset.title}`}
+              subtitle={loadStageText}
+              cancelLabel="Cancel & go back"
+              onCancel={() => {
                 intentionalExitRef.current = true;
                 void exitExamFullscreen();
                 onExit(false);
               }}
-              className="text-xs font-medium text-slate-500 hover:text-slate-900 underline"
-            >
-              Cancel and go back
-            </button>
+            />
           </div>
         </div>
       </div>

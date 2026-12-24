@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Cloud,
   ExternalLink,
   History,
   Maximize2,
@@ -27,6 +28,7 @@ import {
   type CbtHistoryEntry,
   type CbtSavedAttempt,
 } from '../lib/cbtStorage';
+import { listCloudPaperIds } from '../lib/paperBankDb';
 import type { ExamId } from '../types/exam';
 
 interface TestsHubViewProps {
@@ -73,6 +75,17 @@ export function TestsHubView({
     loadActiveCbt(uid)
   );
   const [history] = useState<CbtHistoryEntry[]>(() => loadCbtHistory(uid));
+  const [cloudPaperIds, setCloudPaperIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    let active = true;
+    void listCloudPaperIds().then((ids) => {
+      if (active) setCloudPaperIds(ids);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const examSpec = getExamSpec(activeExam);
   const lengthOptions = CBT_LENGTH_OPTIONS[activeExam];
@@ -328,6 +341,7 @@ export function TestsHubView({
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {filteredPresets.map((preset) => {
           const best = bestScoreByPreset.get(preset.id);
+          const isCloudReady = cloudPaperIds.has(preset.id.toLowerCase().replace(/[^a-z0-9_-]+/g, '_'));
           return (
             <div
               key={preset.id}
@@ -335,13 +349,21 @@ export function TestsHubView({
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
-                  <span
-                    className={`inline-flex items-center px-2 py-0.5 text-[11px] font-semibold rounded border ${tagStyle(
-                      preset.tag
-                    )}`}
-                  >
-                    {preset.tag}
-                  </span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 text-[11px] font-semibold rounded border ${tagStyle(
+                        preset.tag
+                      )}`}
+                    >
+                      {preset.tag}
+                    </span>
+                    {isCloudReady && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                        <Cloud className="w-3 h-3" />
+                        Instant
+                      </span>
+                    )}
+                  </div>
                   <span className="text-xs font-mono font-semibold text-slate-500 tabular-nums">
                     {preset.year}
                   </span>

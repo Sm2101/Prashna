@@ -94,6 +94,8 @@ export interface UserProfile {
   todayCount: number;
   lastActiveDate: string;
   onboardingComplete: boolean;
+  avatarDataUrl?: string;
+  targetExamDates?: Partial<Record<ExamId, string>>;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -193,6 +195,9 @@ export interface PracticeConfig {
   subject: string;
   chapter: string;
   topic: string;
+  subjects?: string[];
+  chapters?: string[];
+  topics?: string[];
   targetCount: number;
   durationMinutes: number;
   focusTopics?: { subject: string; chapter: string; topic: string }[];
@@ -297,7 +302,15 @@ export interface LeaderboardEntry {
   updatedAt?: { toDate?: () => Date; seconds?: number };
 }
 
-export type ThemeId = 'light' | 'dark' | 'sepia' | 'midnight';
+export type ThemeId =
+  | 'light'
+  | 'dark'
+  | 'sepia'
+  | 'midnight'
+  | 'forest'
+  | 'ocean'
+  | 'lavender'
+  | 'carbon';
 export type FeedbackCategory = 'bug' | 'feature' | 'question_error' | 'feedback' | 'other';
 export type FeedbackStatus = 'open' | 'reviewed' | 'resolved';
 

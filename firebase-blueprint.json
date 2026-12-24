@@ -59,6 +59,13 @@
         "onboardingComplete": {
           "type": "boolean"
         },
+        "avatarDataUrl": {
+          "type": "string",
+          "maxLength": 140000
+        },
+        "targetExamDates": {
+          "type": "object"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -906,6 +913,167 @@
         "excerpt",
         "createdAt"
       ]
+    },
+    "PaperBankMeta": {
+      "title": "Cloud Question Paper Metadata",
+      "description": "Shared cloud directory entry indexing official-pattern papers by exam, year, session, and shift for instant loading.",
+      "type": "object",
+      "properties": {
+        "paperId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "exam": {
+          "type": "string",
+          "enum": ["jee_main", "jee_advanced", "neet_ug", "cbse_12", "cbse_10", "cuet_ug"]
+        },
+        "year": {
+          "type": "number"
+        },
+        "shiftLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "subjects": {
+          "type": "array",
+          "description": "List of subject/section labels in the paper."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "paperId",
+        "exam",
+        "year",
+        "shiftLabel",
+        "totalQuestions",
+        "subjects",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaperBankSection": {
+      "title": "Cloud Paper Section Index",
+      "description": "Section metadata referencing compact chunk documents under a cloud question paper.",
+      "type": "object",
+      "properties": {
+        "paperId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sectionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "questionCount": {
+          "type": "number"
+        },
+        "chunkCount": {
+          "type": "number"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "paperId",
+        "sectionId",
+        "label",
+        "subject",
+        "questionCount",
+        "chunkCount",
+        "createdBy",
+        "createdAt"
+      ]
+    },
+    "PaperBankChunk": {
+      "title": "Cloud Paper Question Chunk",
+      "description": "Bounded JSON chunk holding up to 10 questions (including sanitized inline SVG diagrams) well under Firestore's 1 MB limit.",
+      "type": "object",
+      "properties": {
+        "paperId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sectionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chunkIndex": {
+          "type": "number"
+        },
+        "questionCount": {
+          "type": "number"
+        },
+        "questionsJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 450000
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "paperId",
+        "sectionId",
+        "chunkIndex",
+        "questionCount",
+        "questionsJson",
+        "createdBy",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -952,6 +1120,18 @@
     "/communityReports/{reportId}": {
       "schema": { "$ref": "#/entities/CommunityReport" },
       "description": "Community moderation reports created by students and reviewed exclusively by the owner admin."
+    },
+    "/paperBank/{paperId}": {
+      "schema": { "$ref": "#/entities/PaperBankMeta" },
+      "description": "Shared cloud question paper directory indexed by exam, year, session, and shift."
+    },
+    "/paperBank/{paperId}/sections/{sectionId}": {
+      "schema": { "$ref": "#/entities/PaperBankSection" },
+      "description": "Section index documents for each subject inside a cached cloud paper."
+    },
+    "/paperBank/{paperId}/sections/{sectionId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/PaperBankChunk" },
+      "description": "Bounded JSON chunks of cached questions for fast, reliable section loads."
     }
   }
 }

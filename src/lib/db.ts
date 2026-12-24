@@ -193,6 +193,59 @@ export async function updateActiveExam(uid: string, exam: ExamId): Promise<void>
   }
 }
 
+export async function updateUserProfileDetails(
+  uid: string,
+  payload: {
+    displayName?: string;
+    studentClass?: StudentClass;
+    targetExams?: ExamId[];
+    activeExam?: ExamId;
+    dailyGoal?: number;
+    avatarDataUrl?: string;
+    targetExamDates?: Partial<Record<ExamId, string>>;
+  }
+): Promise<void> {
+  const path = `users/${uid}`;
+  const patch: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+
+  if (payload.displayName !== undefined) {
+    patch.displayName = clampStr(payload.displayName, 100) || 'Student';
+  }
+  if (payload.studentClass !== undefined) {
+    patch.studentClass = payload.studentClass;
+  }
+  if (payload.targetExams !== undefined) {
+    const safeExams = payload.targetExams.slice(0, 6);
+    patch.targetExams = safeExams.length > 0 ? safeExams : [payload.activeExam ?? 'jee_main'];
+  }
+  if (payload.activeExam !== undefined) {
+    patch.activeExam = payload.activeExam;
+  }
+  if (payload.dailyGoal !== undefined) {
+    patch.dailyGoal = Math.max(5, Math.min(200, Math.round(payload.dailyGoal)));
+  }
+  if (payload.avatarDataUrl !== undefined) {
+    patch.avatarDataUrl = payload.avatarDataUrl.slice(0, 140000);
+  }
+  if (payload.targetExamDates !== undefined) {
+    const cleanDates: Partial<Record<ExamId, string>> = {};
+    for (const [k, v] of Object.entries(payload.targetExamDates)) {
+      if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
+        cleanDates[k as ExamId] = v;
+      }
+    }
+    patch.targetExamDates = cleanDates;
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', uid), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export async function fetchStudentDashboardData(uid: string): Promise<{
   topicStats: TopicStat[];
   sessions: PracticeSession[];

@@ -63,7 +63,7 @@ export default defineConfig(() => {
             /\.webmanifest$/,
             /\.(?:js|css|png|jpg|jpeg|svg|ico|woff2?|apk)$/i,
           ],
-          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

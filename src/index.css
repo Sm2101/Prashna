@@ -732,3 +732,460 @@ html[data-theme="sepia"] .recharts-tooltip-item {
   color: #2c241b !important;
 }
 
+/* ============================================================================
+ * New Curated Themes: Arctic Ocean (light), Dusk Lavender (light),
+ * Pine Forest (dark), Warm Carbon (dark)
+ * ============================================================================ */
+
+/* ---- Arctic Ocean (Cool Slate-Blue Light) ---- */
+html[data-theme="ocean"] {
+  color-scheme: light;
+  background-color: #edf4f9;
+  color: #0d2233;
+}
+html[data-theme="ocean"] body,
+html[data-theme="ocean"] .bg-\[\#F8FAFC\] {
+  background-color: #edf4f9;
+  color: #0d2233;
+}
+html[data-theme="ocean"] .bg-\[\#F8FAFC\]\/95 {
+  background-color: rgba(237, 244, 249, 0.94);
+}
+html[data-theme="ocean"] .bg-white,
+html[data-theme="ocean"] .bg-white\/70,
+html[data-theme="ocean"] .bg-white\/95 {
+  background-color: #fafdff;
+}
+html[data-theme="ocean"] .bg-slate-50,
+html[data-theme="ocean"] .bg-slate-50\/50,
+html[data-theme="ocean"] .bg-slate-50\/60,
+html[data-theme="ocean"] .bg-slate-50\/70,
+html[data-theme="ocean"] .bg-slate-50\/80 {
+  background-color: #e6eff6;
+}
+html[data-theme="ocean"] .bg-slate-100,
+html[data-theme="ocean"] .bg-slate-100\/70 {
+  background-color: #d9e6f0;
+}
+html[data-theme="ocean"] .bg-slate-200 {
+  background-color: #c5d7e5;
+}
+html[data-theme="ocean"] .border-slate-100,
+html[data-theme="ocean"] .border-slate-200,
+html[data-theme="ocean"] .border-slate-200\/70,
+html[data-theme="ocean"] .border-slate-200\/80,
+html[data-theme="ocean"] .divide-slate-100 > :not(:first-child),
+html[data-theme="ocean"] .divide-slate-200 > :not(:first-child) {
+  border-color: #cadbe8;
+}
+html[data-theme="ocean"] .border-slate-300 {
+  border-color: #aec7da;
+}
+html[data-theme="ocean"] .bg-blue-50,
+html[data-theme="ocean"] .bg-blue-50\/50,
+html[data-theme="ocean"] .bg-blue-50\/70 {
+  background-color: #dff0fb;
+}
+html[data-theme="ocean"] .bg-blue-100 {
+  background-color: #c6e3f6;
+}
+html[data-theme="ocean"] .bg-blue-700 {
+  background-color: #0369a1;
+}
+html[data-theme="ocean"] .hover\:bg-blue-800:hover {
+  background-color: #075985;
+}
+html[data-theme="ocean"] .text-blue-700,
+html[data-theme="ocean"] .text-blue-800,
+html[data-theme="ocean"] .text-blue-900 {
+  color: #075985;
+}
+html[data-theme="ocean"] .border-blue-200,
+html[data-theme="ocean"] .border-blue-300 {
+  border-color: #7cc4e8;
+}
+html[data-theme="ocean"] .border-blue-600,
+html[data-theme="ocean"] .border-blue-700 {
+  border-color: #0369a1;
+}
+html[data-theme="ocean"] .text-slate-900 { color: #0a1d2c; }
+html[data-theme="ocean"] .text-slate-800 { color: #163044; }
+html[data-theme="ocean"] .text-slate-700 { color: #26445b; }
+html[data-theme="ocean"] .text-slate-600 { color: #40617a; }
+html[data-theme="ocean"] .text-slate-500 { color: #54748c; }
+html[data-theme="ocean"] .hover\:bg-slate-50:hover,
+html[data-theme="ocean"] .hover\:bg-slate-50\/70:hover { background-color: #e2edf5; }
+html[data-theme="ocean"] .recharts-default-tooltip {
+  background-color: #fafdff !important;
+  border-color: #aec7da !important;
+  color: #0d2233 !important;
+}
+html[data-theme="ocean"] ::-webkit-scrollbar-thumb { background: #aec7da; }
+
+/* ---- Dusk Lavender (Soft Violet Light) ---- */
+html[data-theme="lavender"] {
+  color-scheme: light;
+  background-color: #f4f1fa;
+  color: #1f1733;
+}
+html[data-theme="lavender"] body,
+html[data-theme="lavender"] .bg-\[\#F8FAFC\] {
+  background-color: #f4f1fa;
+  color: #1f1733;
+}
+html[data-theme="lavender"] .bg-\[\#F8FAFC\]\/95 {
+  background-color: rgba(244, 241, 250, 0.94);
+}
+html[data-theme="lavender"] .bg-white,
+html[data-theme="lavender"] .bg-white\/70,
+html[data-theme="lavender"] .bg-white\/95 {
+  background-color: #fdfcff;
+}
+html[data-theme="lavender"] .bg-slate-50,
+html[data-theme="lavender"] .bg-slate-50\/50,
+html[data-theme="lavender"] .bg-slate-50\/60,
+html[data-theme="lavender"] .bg-slate-50\/70,
+html[data-theme="lavender"] .bg-slate-50\/80 {
+  background-color: #eee9f7;
+}
+html[data-theme="lavender"] .bg-slate-100,
+html[data-theme="lavender"] .bg-slate-100\/70 {
+  background-color: #e4ddf2;
+}
+html[data-theme="lavender"] .bg-slate-200 {
+  background-color: #d6cce9;
+}
+html[data-theme="lavender"] .border-slate-100,
+html[data-theme="lavender"] .border-slate-200,
+html[data-theme="lavender"] .border-slate-200\/70,
+html[data-theme="lavender"] .border-slate-200\/80,
+html[data-theme="lavender"] .divide-slate-100 > :not(:first-child),
+html[data-theme="lavender"] .divide-slate-200 > :not(:first-child) {
+  border-color: #d7cee8;
+}
+html[data-theme="lavender"] .border-slate-300 {
+  border-color: #c2b6dc;
+}
+html[data-theme="lavender"] .bg-blue-50,
+html[data-theme="lavender"] .bg-blue-50\/50,
+html[data-theme="lavender"] .bg-blue-50\/70 {
+  background-color: #ede9fe;
+}
+html[data-theme="lavender"] .bg-blue-100 {
+  background-color: #ddd6fe;
+}
+html[data-theme="lavender"] .bg-blue-700 {
+  background-color: #6d28d9;
+}
+html[data-theme="lavender"] .hover\:bg-blue-800:hover {
+  background-color: #5b21b6;
+}
+html[data-theme="lavender"] .text-blue-700,
+html[data-theme="lavender"] .text-blue-800,
+html[data-theme="lavender"] .text-blue-900 {
+  color: #5b21b6;
+}
+html[data-theme="lavender"] .border-blue-200,
+html[data-theme="lavender"] .border-blue-300 {
+  border-color: #c4b5fd;
+}
+html[data-theme="lavender"] .border-blue-600,
+html[data-theme="lavender"] .border-blue-700 {
+  border-color: #6d28d9;
+}
+html[data-theme="lavender"] .text-slate-900 { color: #1b122f; }
+html[data-theme="lavender"] .text-slate-800 { color: #2b1f45; }
+html[data-theme="lavender"] .text-slate-700 { color: #3f315c; }
+html[data-theme="lavender"] .text-slate-600 { color: #574875; }
+html[data-theme="lavender"] .text-slate-500 { color: #6e5f8c; }
+html[data-theme="lavender"] .hover\:bg-slate-50:hover,
+html[data-theme="lavender"] .hover\:bg-slate-50\/70:hover { background-color: #ece6f7; }
+html[data-theme="lavender"] .recharts-default-tooltip {
+  background-color: #fdfcff !important;
+  border-color: #c2b6dc !important;
+  color: #1f1733 !important;
+}
+html[data-theme="lavender"] ::-webkit-scrollbar-thumb { background: #c2b6dc; }
+
+/* ---- Pine Forest (Deep Emerald Night) ---- */
+html[data-theme="forest"] {
+  color-scheme: dark;
+  background-color: #091411;
+  color: #e6f4ee;
+}
+html[data-theme="forest"] body,
+html[data-theme="forest"] .bg-\[\#F8FAFC\] {
+  background-color: #091411;
+  color: #e6f4ee;
+}
+html[data-theme="forest"] .bg-\[\#F8FAFC\]\/95 {
+  background-color: rgba(9, 20, 17, 0.94);
+}
+html[data-theme="forest"] .bg-white,
+html[data-theme="forest"] .bg-white\/70,
+html[data-theme="forest"] .bg-white\/95 {
+  background-color: #10201b;
+}
+html[data-theme="forest"] .bg-slate-50,
+html[data-theme="forest"] .bg-slate-50\/50,
+html[data-theme="forest"] .bg-slate-50\/60,
+html[data-theme="forest"] .bg-slate-50\/70,
+html[data-theme="forest"] .bg-slate-50\/80 {
+  background-color: #162a24;
+}
+html[data-theme="forest"] .bg-slate-100,
+html[data-theme="forest"] .bg-slate-100\/70 {
+  background-color: #1c362e;
+}
+html[data-theme="forest"] .bg-slate-200 {
+  background-color: #274a3f;
+}
+html[data-theme="forest"] .bg-slate-900 {
+  background-color: #1a332c;
+  border: 1px solid #2e564a;
+  color: #f0fdf7;
+}
+html[data-theme="forest"] .hover\:bg-slate-800:hover {
+  background-color: #23453b;
+}
+html[data-theme="forest"] .bg-blue-50,
+html[data-theme="forest"] .bg-blue-50\/50,
+html[data-theme="forest"] .bg-blue-50\/70 {
+  background-color: rgba(16, 185, 129, 0.16);
+}
+html[data-theme="forest"] .bg-blue-100 {
+  background-color: rgba(16, 185, 129, 0.25);
+}
+html[data-theme="forest"] .bg-blue-700 {
+  background-color: #059669;
+}
+html[data-theme="forest"] .hover\:bg-blue-800:hover {
+  background-color: #047857;
+}
+html[data-theme="forest"] .border-slate-100,
+html[data-theme="forest"] .border-slate-200,
+html[data-theme="forest"] .border-slate-200\/70,
+html[data-theme="forest"] .border-slate-200\/80,
+html[data-theme="forest"] .divide-slate-100 > :not(:first-child),
+html[data-theme="forest"] .divide-slate-200 > :not(:first-child) {
+  border-color: #203d34;
+}
+html[data-theme="forest"] .border-slate-300 {
+  border-color: #2f574a;
+}
+html[data-theme="forest"] .border-blue-100,
+html[data-theme="forest"] .border-blue-200,
+html[data-theme="forest"] .border-blue-300 {
+  border-color: rgba(52, 211, 153, 0.42);
+}
+html[data-theme="forest"] .border-blue-400,
+html[data-theme="forest"] .border-blue-500,
+html[data-theme="forest"] .border-blue-600,
+html[data-theme="forest"] .border-blue-700 {
+  border-color: #34d399;
+}
+html[data-theme="forest"] .text-slate-900 { color: #f0faf6; }
+html[data-theme="forest"] .text-slate-800 { color: #dcf0e8; }
+html[data-theme="forest"] .text-slate-700 { color: #bcd9ce; }
+html[data-theme="forest"] .text-slate-600 { color: #91b5a7; }
+html[data-theme="forest"] .text-slate-500 { color: #759c8d; }
+html[data-theme="forest"] .text-slate-400 { color: #567a6c; }
+html[data-theme="forest"] .text-blue-700,
+html[data-theme="forest"] .text-blue-700\/70,
+html[data-theme="forest"] .text-blue-800,
+html[data-theme="forest"] .text-blue-900 {
+  color: #6ee7b7;
+}
+html[data-theme="forest"] .hover\:bg-slate-50:hover,
+html[data-theme="forest"] .hover\:bg-slate-50\/70:hover { background-color: #152b24; }
+html[data-theme="forest"] .hover\:bg-slate-100:hover,
+html[data-theme="forest"] .hover\:bg-slate-200:hover { background-color: #203d34; }
+html[data-theme="forest"] .hover\:text-slate-900:hover,
+html[data-theme="forest"] .hover\:text-slate-800:hover { color: #f5fef9; }
+html[data-theme="forest"] ::-webkit-scrollbar-thumb { background: #274a3f; }
+
+/* ---- Warm Carbon (Graphite & Amber Zero-Blue Night) ---- */
+html[data-theme="carbon"] {
+  color-scheme: dark;
+  background-color: #141210;
+  color: #f2ece3;
+}
+html[data-theme="carbon"] body,
+html[data-theme="carbon"] .bg-\[\#F8FAFC\] {
+  background-color: #141210;
+  color: #f2ece3;
+}
+html[data-theme="carbon"] .bg-\[\#F8FAFC\]\/95 {
+  background-color: rgba(20, 18, 16, 0.94);
+}
+html[data-theme="carbon"] .bg-white,
+html[data-theme="carbon"] .bg-white\/70,
+html[data-theme="carbon"] .bg-white\/95 {
+  background-color: #1d1a17;
+}
+html[data-theme="carbon"] .bg-slate-50,
+html[data-theme="carbon"] .bg-slate-50\/50,
+html[data-theme="carbon"] .bg-slate-50\/60,
+html[data-theme="carbon"] .bg-slate-50\/70,
+html[data-theme="carbon"] .bg-slate-50\/80 {
+  background-color: #25211d;
+}
+html[data-theme="carbon"] .bg-slate-100,
+html[data-theme="carbon"] .bg-slate-100\/70 {
+  background-color: #2e2924;
+}
+html[data-theme="carbon"] .bg-slate-200 {
+  background-color: #3d362f;
+}
+html[data-theme="carbon"] .bg-slate-900 {
+  background-color: #2e2924;
+  border: 1px solid #4a4138;
+  color: #faf6f0;
+}
+html[data-theme="carbon"] .hover\:bg-slate-800:hover {
+  background-color: #3b342d;
+}
+html[data-theme="carbon"] .bg-blue-50,
+html[data-theme="carbon"] .bg-blue-50\/50,
+html[data-theme="carbon"] .bg-blue-50\/70 {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+html[data-theme="carbon"] .bg-blue-100 {
+  background-color: rgba(245, 158, 11, 0.24);
+}
+html[data-theme="carbon"] .bg-blue-700 {
+  background-color: #d97706;
+}
+html[data-theme="carbon"] .hover\:bg-blue-800:hover {
+  background-color: #b45309;
+}
+html[data-theme="carbon"] .border-slate-100,
+html[data-theme="carbon"] .border-slate-200,
+html[data-theme="carbon"] .border-slate-200\/70,
+html[data-theme="carbon"] .border-slate-200\/80,
+html[data-theme="carbon"] .divide-slate-100 > :not(:first-child),
+html[data-theme="carbon"] .divide-slate-200 > :not(:first-child) {
+  border-color: #332d27;
+}
+html[data-theme="carbon"] .border-slate-300 {
+  border-color: #483f36;
+}
+html[data-theme="carbon"] .border-blue-100,
+html[data-theme="carbon"] .border-blue-200,
+html[data-theme="carbon"] .border-blue-300 {
+  border-color: rgba(251, 191, 36, 0.42);
+}
+html[data-theme="carbon"] .border-blue-400,
+html[data-theme="carbon"] .border-blue-500,
+html[data-theme="carbon"] .border-blue-600,
+html[data-theme="carbon"] .border-blue-700 {
+  border-color: #f59e0b;
+}
+html[data-theme="carbon"] .text-slate-900 { color: #faf6f0; }
+html[data-theme="carbon"] .text-slate-800 { color: #ebe3d8; }
+html[data-theme="carbon"] .text-slate-700 { color: #cfc4b4; }
+html[data-theme="carbon"] .text-slate-600 { color: #ada08f; }
+html[data-theme="carbon"] .text-slate-500 { color: #918473; }
+html[data-theme="carbon"] .text-slate-400 { color: #706455; }
+html[data-theme="carbon"] .text-blue-700,
+html[data-theme="carbon"] .text-blue-700\/70,
+html[data-theme="carbon"] .text-blue-800,
+html[data-theme="carbon"] .text-blue-900 {
+  color: #fcd34d;
+}
+html[data-theme="carbon"] .hover\:bg-slate-50:hover,
+html[data-theme="carbon"] .hover\:bg-slate-50\/70:hover { background-color: #27221e; }
+html[data-theme="carbon"] .hover\:bg-slate-100:hover,
+html[data-theme="carbon"] .hover\:bg-slate-200:hover { background-color: #342e28; }
+html[data-theme="carbon"] .hover\:text-slate-900:hover,
+html[data-theme="carbon"] .hover\:text-slate-800:hover { color: #fffaf2; }
+html[data-theme="carbon"] ::-webkit-scrollbar-thumb { background: #3d362f; }
+
+/* Shared inputs, semantic accents & Recharts contrast for Forest & Carbon */
+html[data-theme="forest"] input,
+html[data-theme="forest"] select,
+html[data-theme="forest"] textarea,
+html[data-theme="carbon"] input,
+html[data-theme="carbon"] select,
+html[data-theme="carbon"] textarea {
+  color: #f5f3ef;
+}
+html[data-theme="forest"] input::placeholder,
+html[data-theme="forest"] textarea::placeholder,
+html[data-theme="carbon"] input::placeholder,
+html[data-theme="carbon"] textarea::placeholder {
+  color: #7d8f86;
+}
+html[data-theme="forest"] .bg-emerald-50,
+html[data-theme="forest"] .bg-emerald-50\/60,
+html[data-theme="carbon"] .bg-emerald-50,
+html[data-theme="carbon"] .bg-emerald-50\/60 { background-color: rgba(16, 185, 129, 0.14); }
+html[data-theme="forest"] .text-emerald-600,
+html[data-theme="forest"] .text-emerald-700,
+html[data-theme="forest"] .text-emerald-800,
+html[data-theme="carbon"] .text-emerald-600,
+html[data-theme="carbon"] .text-emerald-700,
+html[data-theme="carbon"] .text-emerald-800 { color: #a7f3d0; }
+html[data-theme="forest"] .border-emerald-200,
+html[data-theme="carbon"] .border-emerald-200 { border-color: rgba(52, 211, 153, 0.42); }
+html[data-theme="forest"] .bg-red-50,
+html[data-theme="carbon"] .bg-red-50 { background-color: rgba(239, 68, 68, 0.15); }
+html[data-theme="forest"] .text-red-600,
+html[data-theme="forest"] .text-red-700,
+html[data-theme="forest"] .text-red-800,
+html[data-theme="carbon"] .text-red-600,
+html[data-theme="carbon"] .text-red-700,
+html[data-theme="carbon"] .text-red-800 { color: #fecaca; }
+html[data-theme="forest"] .border-red-200,
+html[data-theme="carbon"] .border-red-200 { border-color: rgba(248, 113, 113, 0.45); }
+html[data-theme="forest"] .bg-amber-50,
+html[data-theme="forest"] .bg-amber-50\/40,
+html[data-theme="carbon"] .bg-amber-50,
+html[data-theme="carbon"] .bg-amber-50\/40 { background-color: rgba(245, 158, 11, 0.14); }
+html[data-theme="forest"] .text-amber-600,
+html[data-theme="forest"] .text-amber-700,
+html[data-theme="forest"] .text-amber-800,
+html[data-theme="carbon"] .text-amber-600,
+html[data-theme="carbon"] .text-amber-700,
+html[data-theme="carbon"] .text-amber-800 { color: #fde68a; }
+html[data-theme="forest"] .border-amber-200,
+html[data-theme="carbon"] .border-amber-200 { border-color: rgba(251, 191, 36, 0.42); }
+html[data-theme="forest"] .recharts-cartesian-grid line { stroke: #203d34; }
+html[data-theme="carbon"] .recharts-cartesian-grid line { stroke: #332d27; }
+html[data-theme="forest"] .recharts-cartesian-axis-line { stroke: #2f574a; }
+html[data-theme="carbon"] .recharts-cartesian-axis-line { stroke: #483f36; }
+html[data-theme="forest"] .recharts-cartesian-axis-tick-value { fill: #91b5a7; }
+html[data-theme="carbon"] .recharts-cartesian-axis-tick-value { fill: #ada08f; }
+html[data-theme="forest"] .recharts-default-tooltip {
+  background-color: #10201b !important;
+  border-color: #2f574a !important;
+  color: #e6f4ee !important;
+}
+html[data-theme="carbon"] .recharts-default-tooltip {
+  background-color: #1d1a17 !important;
+  border-color: #483f36 !important;
+  color: #f2ece3 !important;
+}
+html[data-theme="forest"] .recharts-tooltip-label,
+html[data-theme="forest"] .recharts-tooltip-item { color: #e6f4ee !important; }
+html[data-theme="carbon"] .recharts-tooltip-label,
+html[data-theme="carbon"] .recharts-tooltip-item { color: #f2ece3 !important; }
+
+/* Animated SVG study loader helpers */
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+@keyframes orbit-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.animate-float-slow {
+  animation: float-slow 3.2s ease-in-out infinite;
+}
+.animate-orbit-spin {
+  transform-origin: center;
+  animation: orbit-spin 12s linear infinite;
+}
+
+

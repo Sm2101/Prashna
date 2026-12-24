@@ -1,28 +1,28 @@
 import { useMemo, useState } from 'react';
 import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  TrendingUp,
-} from 'lucide-react';
-import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
-  Cell,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { EXAM_LIST, getExamSpec } from '../data/examCatalog';
-import { fetchSessionAttempts } from '../lib/db';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Clock,
+  Sparkles,
+  Target,
+  TrendingUp,
+  Zap,
+} from 'lucide-react';
+import { getExamSpec } from '../data/examCatalog';
+import { loadCbtHistory } from '../lib/cbtStorage';
 import { MathText } from './MathText';
 import type {
-  AttemptRecord,
-  ExamId,
-  MasteryStatus,
   PracticeConfig,
   PracticeSession,
   TopicStat,
@@ -30,10 +30,69 @@ import type {
 
 interface AnalyticsViewProps {
   uid: string;
-  activeExam: ExamId;
+  activeExam: PracticeConfig['exam'];
   topicStats: TopicStat[];
   sessions: PracticeSession[];
   onDrillTopic: (config: PracticeConfig) => void;
+}
+
+type ChapterQuadrant = 'mastered' | 'speed_trap' | 'silly_mistake' | 'concept_gap';
+
+interface ChapterSummary {
+  key: string;
+  subject: string;
+  chapter: string;
+  attempts: number;
+  correct: number;
+  incorrect: number;
+  accuracy: number;
+  avgSec: number;
+  masteryScore: number;
+  negMarksLost: number;
+  quadrant: ChapterQuadrant;
+}
+
+const QUADRANT_META: Record<
+  ChapterQuadrant,
+  { label: string; colorClass: string; advice: string }
+> = {
+  mastered: {
+    label: 'Strong & Fast',
+    colorClass: 'text-emerald-700',
+    advice: 'Maintain with periodic mixed mocks.',
+  },
+  speed_trap: {
+    label: 'Slow but Accurate',
+    colorClass: 'text-amber-700',
+    advice: 'Concept is solid — run timed drills to cut solve time.',
+  },
+  silly_mistake: {
+    label: 'Fast & Wrong',
+    colorClass: 'text-orange-700',
+    advice: 'Slow down slightly and verify signs/units before submitting.',
+  },
+  concept_gap: {
+    label: 'Concept Gap',
+    colorClass: 'text-red-700',
+    advice: 'Revisit core theory & solve guided foundation problems.',
+  },
+};
+
+function formatDateShort(ts?: { toDate?: () => Date; seconds?: number } | number): string {
+  try {
+    const d =
+      typeof ts === 'number'
+        ? new Date(ts)
+        : ts?.toDate
+        ? ts.toDate()
+        : ts?.seconds
+        ? new Date(ts.seconds * 1000)
+        : null;
+    if (!d) return '';
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  } catch {
+    return '';
+  }
 }
 
 export function AnalyticsView({
@@ -43,412 +102,544 @@ export function AnalyticsView({
   sessions,
   onDrillTopic,
 }: AnalyticsViewProps) {
-  const [selectedExam, setSelectedExam] = useState<ExamId>(activeExam);
-  const [statusFilter, setStatusFilter] = useState<'all' | MasteryStatus>('all');
-  const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
-  const [sessionAttempts, setSessionAttempts] = useState<Record<string, AttemptRecord[]>>({});
-  const [loadingAttempts, setLoadingAttempts] = useState(false);
+  const examSpec = getExamSpec(activeExam);
+  const [quadrantFilter, setQuadrantFilter] = useState<'all' | ChapterQuadrant>('all');
+
+  const cbtHistory = useMemo(
+    () => loadCbtHistory(uid).filter((h) => h.exam === activeExam),
+    [uid, activeExam]
+  );
 
   const examStats = useMemo(
-    () => topicStats.filter((t) => t.exam === selectedExam),
-    [topicStats, selectedExam]
+    () => topicStats.filter((t) => t.exam === activeExam),
+    [topicStats, activeExam]
   );
-
-  const filteredStats = useMemo(() => {
-    const base =
-      statusFilter === 'all'
-        ? examStats
-        : examStats.filter((t) => t.status === statusFilter);
-    return [...base].sort((a, b) => a.masteryScore - b.masteryScore);
-  }, [examStats, statusFilter]);
-
-  const subjectChartData = useMemo(() => {
-    const buckets = new Map<string, { subject: string; correct: number; answered: number }>();
-    for (const s of examStats) {
-      const curr = buckets.get(s.subject) ?? { subject: s.subject, correct: 0, answered: 0 };
-      curr.correct += s.correct;
-      curr.answered += s.correct + s.incorrect;
-      buckets.set(s.subject, curr);
-    }
-    return Array.from(buckets.values()).map((b) => ({
-      subject: b.subject,
-      accuracy: b.answered > 0 ? Math.round((b.correct / b.answered) * 100) : 0,
-      answered: b.answered,
-    }));
-  }, [examStats]);
-
-  const counts = useMemo(() => {
-    let weak = 0;
-    let improving = 0;
-    let strong = 0;
-    for (const s of examStats) {
-      if (s.status === 'weak') weak += 1;
-      else if (s.status === 'improving') improving += 1;
-      else strong += 1;
-    }
-    return { weak, improving, strong };
-  }, [examStats]);
-
-  const handleToggleSession = async (sessionId: string) => {
-    if (expandedSessionId === sessionId) {
-      setExpandedSessionId(null);
-      return;
-    }
-    setExpandedSessionId(sessionId);
-    if (!sessionAttempts[sessionId]) {
-      setLoadingAttempts(true);
-      try {
-        const list = await fetchSessionAttempts(uid, sessionId);
-        setSessionAttempts((prev) => ({ ...prev, [sessionId]: list }));
-      } finally {
-        setLoadingAttempts(false);
-      }
-    }
-  };
 
   const examSessions = useMemo(
-    () => sessions.filter((s) => s.exam === selectedExam),
-    [sessions, selectedExam]
+    () => sessions.filter((s) => s.exam === activeExam),
+    [sessions, activeExam]
   );
 
-  return (
-    <div className="max-w-6xl space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
-            Performance &amp; weak-area analytics
+  // Aggregate topic stats into chapter-level diagnostics (speed vs accuracy quadrant)
+  const chapterSummaries = useMemo<ChapterSummary[]>(() => {
+    const map = new Map<
+      string,
+      {
+        subject: string;
+        chapter: string;
+        attempts: number;
+        correct: number;
+        incorrect: number;
+        totalTimeMs: number;
+        masterySum: number;
+        count: number;
+      }
+    >();
+
+    for (const stat of examStats) {
+      const key = `${stat.subject}__${stat.chapter}`;
+      const existing = map.get(key) ?? {
+        subject: stat.subject,
+        chapter: stat.chapter,
+        attempts: 0,
+        correct: 0,
+        incorrect: 0,
+        totalTimeMs: 0,
+        masterySum: 0,
+        count: 0,
+      };
+      existing.attempts += stat.attempts;
+      existing.correct += stat.correct;
+      existing.incorrect += stat.incorrect;
+      existing.totalTimeMs += stat.totalTimeMs;
+      existing.masterySum += stat.masteryScore;
+      existing.count += 1;
+      map.set(key, existing);
+    }
+
+    const negPenalty = Math.abs(examSpec.incorrectMarks);
+    const list: ChapterSummary[] = [];
+    for (const [key, v] of map.entries()) {
+      const answered = v.correct + v.incorrect;
+      const accuracy = answered > 0 ? Math.round((v.correct / answered) * 100) : 0;
+      const avgSec = v.attempts > 0 ? Math.round(v.totalTimeMs / v.attempts / 1000) : 0;
+      const masteryScore = v.count > 0 ? Math.round(v.masterySum / v.count) : 0;
+
+      let quadrant: ChapterQuadrant = 'concept_gap';
+      if (accuracy >= 70 && avgSec <= 95) quadrant = 'mastered';
+      else if (accuracy >= 70 && avgSec > 95) quadrant = 'speed_trap';
+      else if (accuracy < 70 && avgSec > 0 && avgSec < 35) quadrant = 'silly_mistake';
+      else quadrant = 'concept_gap';
+
+      list.push({
+        key,
+        subject: v.subject,
+        chapter: v.chapter,
+        attempts: v.attempts,
+        correct: v.correct,
+        incorrect: v.incorrect,
+        accuracy,
+        avgSec,
+        masteryScore,
+        negMarksLost: v.incorrect * negPenalty,
+        quadrant,
+      });
+    }
+
+    return list.sort((a, b) => a.accuracy - b.accuracy || b.incorrect - a.incorrect);
+  }, [examStats, examSpec.incorrectMarks]);
+
+  // Subject accuracy bar data
+  const subjectData = useMemo(() => {
+    const map = new Map<string, { subject: string; correct: number; incorrect: number; masterySum: number; count: number }>();
+    for (const stat of examStats) {
+      const cur = map.get(stat.subject) ?? {
+        subject: stat.subject,
+        correct: 0,
+        incorrect: 0,
+        masterySum: 0,
+        count: 0,
+      };
+      cur.correct += stat.correct;
+      cur.incorrect += stat.incorrect;
+      cur.masterySum += stat.masteryScore;
+      cur.count += 1;
+      map.set(stat.subject, cur);
+    }
+    return Array.from(map.values()).map((s) => {
+      const answered = s.correct + s.incorrect;
+      return {
+        subject: s.subject,
+        accuracy: answered > 0 ? Math.round((s.correct / answered) * 100) : 0,
+        mastery: s.count > 0 ? Math.round(s.masterySum / s.count) : 0,
+        answered,
+      };
+    });
+  }, [examStats]);
+
+  // Accuracy trend combining sessions and CBT history chronologically
+  const trendData = useMemo(() => {
+    const points: { ts: number; label: string; accuracy: number; kind: string }[] = [];
+
+    for (const s of examSessions) {
+      const answered = s.correctCount + s.incorrectCount;
+      if (answered === 0) continue;
+      const ms = s.createdAt?.toDate
+        ? s.createdAt.toDate().getTime()
+        : s.createdAt?.seconds
+        ? s.createdAt.seconds * 1000
+        : Date.now();
+      points.push({
+        ts: ms,
+        label: formatDateShort(ms),
+        accuracy: Math.round((s.correctCount / answered) * 100),
+        kind: 'Practice',
+      });
+    }
+
+    for (const c of cbtHistory) {
+      points.push({
+        ts: c.completedAt,
+        label: `${formatDateShort(c.completedAt)} CBT`,
+        accuracy: c.accuracy,
+        kind: 'CBT Mock',
+      });
+    }
+
+    return points.sort((a, b) => a.ts - b.ts).slice(-14);
+  }, [examSessions, cbtHistory]);
+
+  // Smart totals & deterministic actionable diagnosis
+  const totals = useMemo(() => {
+    const attempts = examStats.reduce((sum, s) => sum + s.attempts, 0);
+    const correct = examStats.reduce((sum, s) => sum + s.correct, 0);
+    const incorrect = examStats.reduce((sum, s) => sum + s.incorrect, 0);
+    const timeMs = examStats.reduce((sum, s) => sum + s.totalTimeMs, 0);
+    const answered = correct + incorrect;
+    const accuracy = answered > 0 ? Math.round((correct / answered) * 100) : 0;
+    const avgSec = attempts > 0 ? Math.round(timeMs / attempts / 1000) : 0;
+    const negMarksLost = incorrect * Math.abs(examSpec.incorrectMarks);
+    const sillyCount = chapterSummaries.filter((c) => c.quadrant === 'silly_mistake').length;
+    const slowCount = chapterSummaries.filter((c) => c.quadrant === 'speed_trap').length;
+    const gapCount = chapterSummaries.filter((c) => c.quadrant === 'concept_gap').length;
+    return {
+      attempts,
+      correct,
+      incorrect,
+      accuracy,
+      avgSec,
+      negMarksLost,
+      sillyCount,
+      slowCount,
+      gapCount,
+    };
+  }, [examStats, chapterSummaries, examSpec.incorrectMarks]);
+
+  const topActionChapter = chapterSummaries[0] ?? null;
+
+  const filteredChapters = useMemo(() => {
+    if (quadrantFilter === 'all') return chapterSummaries;
+    return chapterSummaries.filter((c) => c.quadrant === quadrantFilter);
+  }, [chapterSummaries, quadrantFilter]);
+
+  const hasData = examStats.length > 0 || cbtHistory.length > 0;
+
+  if (!hasData) {
+    return (
+      <div className="max-w-3xl mx-auto py-12">
+        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
+          <Sparkles className="w-8 h-8 text-blue-700 mx-auto" />
+          <h1 className="font-display text-2xl font-bold text-slate-900">
+            Smart Analytics unlocks after your first set
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Inspect chapter accuracy, solve time, and session history across each exam track.
+          <p className="text-sm text-slate-500 max-w-md mx-auto">
+            Complete a {examSpec.shortName} practice session or CBT mock so we can calculate your
+            speed-vs-accuracy matrix, silly-mistake alerts, and score trend.
           </p>
-        </div>
-
-        <select
-          value={selectedExam}
-          onChange={(e) => setSelectedExam(e.target.value as ExamId)}
-          aria-label="Filter analytics by exam"
-          className="px-3.5 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 self-start sm:self-auto"
-        >
-          {EXAM_LIST.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Mastery Counts */}
-      <div className="grid sm:grid-cols-3 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-red-700 mb-1">
-            <AlertCircle className="w-3.5 h-3.5" />
-            Weak topics
-          </div>
-          <p className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-            {counts.weak}
-          </p>
-          <p className="text-xs text-slate-500 mt-1">Mastery score below 45%</p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 mb-1">
-            <TrendingUp className="w-3.5 h-3.5" />
-            Improving
-          </div>
-          <p className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-            {counts.improving}
-          </p>
-          <p className="text-xs text-slate-500 mt-1">Mastery score 45% to 74%</p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 mb-1">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            Strong
-          </div>
-          <p className="font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-            {counts.strong}
-          </p>
-          <p className="text-xs text-slate-500 mt-1">Mastery score 75% and above</p>
         </div>
       </div>
+    );
+  }
 
-      {/* Subject Accuracy Chart */}
-      <div className="bg-white border border-slate-200 rounded-xl p-6">
-        <div className="mb-4">
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Accuracy by subject · {getExamSpec(selectedExam).name}
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Percentage of answered questions solved correctly
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div>
+        <p className="text-xs font-medium text-blue-700 mb-1">
+          {examSpec.name} · Smart Performance Diagnosis
+        </p>
+        <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+          Analytics &amp; Study Insights
+        </h1>
+        <p className="text-sm text-slate-500 mt-1">
+          Live breakdown calculated from your actual practice attempts, solve times, and CBT mocks.
+        </p>
+      </div>
+
+      {/* Next Best Action Banner (deterministic, real data) */}
+      {topActionChapter && (
+        <section className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
+          <div className="space-y-1.5 min-w-0">
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700">
+              <Sparkles className="w-3.5 h-3.5" />
+              Recommended next step
+            </p>
+            <h2 className="font-display text-lg font-bold text-slate-900">
+              Focus on <MathText text={topActionChapter.chapter} /> ({topActionChapter.subject})
+            </h2>
+            <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
+              {QUADRANT_META[topActionChapter.quadrant].label} — {topActionChapter.accuracy}% accuracy
+              across {topActionChapter.attempts} attempts ({topActionChapter.avgSec}s avg).{' '}
+              {QUADRANT_META[topActionChapter.quadrant].advice}
+              {totals.negMarksLost > 0 && (
+                <>
+                  {' '}
+                  Total negative marks lost so far:{' '}
+                  <span className="font-mono font-semibold text-red-700">-{totals.negMarksLost}</span>.
+                </>
+              )}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              onDrillTopic({
+                exam: activeExam,
+                mode: 'chapter',
+                questionType: 'mixed',
+                sourceMix: 'all',
+                difficulty: topActionChapter.quadrant === 'concept_gap' ? 'foundation' : 'exam',
+                subject: topActionChapter.subject,
+                chapter: topActionChapter.chapter,
+                topic: '',
+                subjects: [topActionChapter.subject],
+                chapters: [topActionChapter.chapter],
+                targetCount: 10,
+                durationMinutes: 18,
+              })
+            }
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-xl transition-colors whitespace-nowrap shrink-0"
+          >
+            Drill this chapter
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </section>
+      )}
+
+      {/* KPI Summary Strip */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-5">
+          <p className="text-xs text-slate-500 font-medium inline-flex items-center gap-1.5">
+            <Target className="w-3.5 h-3.5 text-blue-700" />
+            Accuracy
+          </p>
+          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+            {totals.accuracy}%
+          </p>
+          <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
+            {totals.correct} correct · {totals.incorrect} wrong
           </p>
         </div>
 
-        {subjectChartData.length === 0 ? (
-          <div className="h-52 flex items-center justify-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-lg">
-            Answer a few questions in {getExamSpec(selectedExam).shortName} to populate this chart.
-          </div>
-        ) : (
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={subjectChartData} margin={{ top: 8, right: 16, left: -12, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                <XAxis
-                  dataKey="subject"
-                  tick={{ fill: '#475569', fontSize: 12 }}
-                  axisLine={{ stroke: '#CBD5E1' }}
-                  tickLine={false}
-                />
-                <YAxis
-                  domain={[0, 100]}
-                  unit="%"
-                  tick={{ fill: '#64748B', fontSize: 12 }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  cursor={{ fill: 'rgba(148, 163, 184, 0.14)' }}
-                  formatter={(value: unknown) => [`${value}%`, 'Accuracy']}
-                  contentStyle={{
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '12px',
-                    backgroundColor: '#ffffff',
-                    color: '#0f172a',
-                  }}
-                />
-                <Bar dataKey="accuracy" radius={[6, 6, 0, 0]} maxBarSize={56}>
-                  {subjectChartData.map((entry) => (
-                    <Cell
-                      key={entry.subject}
-                      fill={
-                        entry.accuracy >= 75
-                          ? '#059669'
-                          : entry.accuracy >= 45
-                          ? '#D97706'
-                          : '#DC2626'
-                      }
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-      </div>
+        <div className="bg-white border border-slate-200 rounded-2xl p-5">
+          <p className="text-xs text-slate-500 font-medium inline-flex items-center gap-1.5">
+            <Clock className="w-3.5 h-3.5 text-emerald-700" />
+            Avg pace
+          </p>
+          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+            {totals.avgSec}s
+          </p>
+          <p className="mt-1 text-xs text-slate-500">per question attempted</p>
+        </div>
 
-      {/* Topic Mastery Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Topic mastery breakdown
-          </h2>
+        <div className="bg-white border border-slate-200 rounded-2xl p-5">
+          <p className="text-xs text-slate-500 font-medium inline-flex items-center gap-1.5">
+            <Zap className="w-3.5 h-3.5 text-orange-600" />
+            Silly-mistake zones
+          </p>
+          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+            {totals.sillyCount}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">fast (&lt;35s) &amp; under 70%</p>
+        </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+        <div className="bg-white border border-slate-200 rounded-2xl p-5">
+          <p className="text-xs text-slate-500 font-medium inline-flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-red-600" />
+            Negative impact
+          </p>
+          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+            -{totals.negMarksLost}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">marks lost to wrong picks</p>
+        </div>
+      </section>
+
+      {/* Charts Split: Accuracy Trend + Subject Breakdown */}
+      <section className="grid lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-1.5">
+                <TrendingUp className="w-4 h-4 text-blue-700" />
+                Accuracy trend
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">Practice sessions &amp; CBT mocks over time</p>
+            </div>
+          </div>
+          {trendData.length === 0 ? (
+            <p className="text-xs text-slate-500 py-14 text-center">
+              Complete a second session to see your trend curve.
+            </p>
+          ) : (
+            <div className="h-60 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={trendData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="accGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#1d4ed8" stopOpacity={0.28} />
+                      <stop offset="95%" stopColor="#1d4ed8" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                  <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
+                  <Tooltip />
+                  <Area
+                    type="monotone"
+                    dataKey="accuracy"
+                    name="Accuracy %"
+                    stroke="#1d4ed8"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#accGrad)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6">
+          <div className="mb-4">
+            <h2 className="text-sm font-semibold text-slate-900">Subject accuracy</h2>
+            <p className="text-xs text-slate-500 mt-0.5">Compare readiness across sections</p>
+          </div>
+          {subjectData.length === 0 ? (
+            <p className="text-xs text-slate-500 py-14 text-center">No subject data yet.</p>
+          ) : (
+            <div className="h-60 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={subjectData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <XAxis dataKey="subject" tick={{ fontSize: 11 }} />
+                  <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
+                  <Tooltip />
+                  <Bar dataKey="accuracy" name="Accuracy %" fill="#1d4ed8" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Speed vs Accuracy Chapter Diagnostic Matrix */}
+      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Chapter diagnostic matrix</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Grouped by speed vs accuracy to spot guessing, slow solves &amp; concept gaps.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-[11px]">
             {(
               [
                 { id: 'all', label: 'All' },
-                { id: 'weak', label: 'Weak' },
-                { id: 'improving', label: 'Improving' },
-                { id: 'strong', label: 'Strong' },
+                { id: 'concept_gap', label: `Gaps (${totals.gapCount})` },
+                { id: 'silly_mistake', label: `Silly (${totals.sillyCount})` },
+                { id: 'speed_trap', label: `Slow (${totals.slowCount})` },
+                { id: 'mastered', label: 'Strong' },
               ] as const
-            ).map((opt) => (
+            ).map((f) => (
               <button
-                key={opt.id}
-                onClick={() => setStatusFilter(opt.id)}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  statusFilter === opt.id
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                key={f.id}
+                type="button"
+                onClick={() => setQuadrantFilter(f.id)}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  quadrantFilter === f.id
+                    ? 'bg-blue-700 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
-                {opt.label}
+                {f.label}
               </button>
             ))}
           </div>
         </div>
 
-        {filteredStats.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            No topics match this filter yet.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-500">
-                  <th className="py-3 px-4">Topic</th>
-                  <th className="py-3 px-4">Subject / Chapter</th>
-                  <th className="py-3 px-4 text-right">Attempts</th>
-                  <th className="py-3 px-4 text-right">Accuracy</th>
-                  <th className="py-3 px-4 text-right">Avg Time</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Action</th>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+              <tr>
+                <th className="py-2.5 px-6 font-semibold">Chapter</th>
+                <th className="py-2.5 px-4 font-semibold">Diagnosis</th>
+                <th className="py-2.5 px-4 font-semibold">Accuracy</th>
+                <th className="py-2.5 px-4 font-semibold">Avg Time</th>
+                <th className="py-2.5 px-4 font-semibold">Neg Loss</th>
+                <th className="py-2.5 px-6 font-semibold text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredChapters.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-slate-500">
+                    No chapters match this filter.
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 text-sm">
-                {filteredStats.map((stat) => {
-                  const answered = stat.correct + stat.incorrect;
-                  const acc = answered > 0 ? Math.round((stat.correct / answered) * 100) : 0;
-                  const avgSec =
-                    stat.attempts > 0 ? Math.round(stat.totalTimeMs / stat.attempts / 1000) : 0;
+              ) : (
+                filteredChapters.map((c) => {
+                  const meta = QUADRANT_META[c.quadrant];
                   return (
-                    <tr key={stat.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-4 font-medium text-slate-900">
-                        <MathText text={stat.topic} />
+                    <tr key={c.key} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-6">
+                        <p className="font-semibold text-slate-900">
+                          <MathText text={c.chapter} />
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          {c.subject} · {c.attempts} Qs
+                        </p>
                       </td>
-                      <td className="py-3 px-4 text-slate-600 text-xs">
-                        {stat.subject} · <MathText text={stat.chapter} />
+                      <td className={`py-3 px-4 font-semibold whitespace-nowrap ${meta.colorClass}`}>
+                        {meta.label}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700">
-                        {stat.attempts}
+                      <td className="py-3 px-4 font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                        {c.accuracy}%
                       </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
-                        {acc}%
+                      <td className="py-3 px-4 font-mono text-slate-600 tabular-nums whitespace-nowrap">
+                        {c.avgSec}s
                       </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600">
-                        {avgSec}s
+                      <td className="py-3 px-4 font-mono text-red-700 tabular-nums whitespace-nowrap">
+                        {c.negMarksLost > 0 ? `-${c.negMarksLost}` : '0'}
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1 text-xs font-medium ${
-                            stat.status === 'strong'
-                              ? 'text-emerald-700'
-                              : stat.status === 'improving'
-                              ? 'text-amber-700'
-                              : 'text-red-700'
-                          }`}
-                        >
-                          {stat.status === 'strong' ? (
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          ) : stat.status === 'improving' ? (
-                            <TrendingUp className="w-3.5 h-3.5" />
-                          ) : (
-                            <AlertCircle className="w-3.5 h-3.5" />
-                          )}
-                          {stat.status === 'strong'
-                            ? 'Strong'
-                            : stat.status === 'improving'
-                            ? 'Improving'
-                            : 'Weak'}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <td className="py-3 px-6 text-right whitespace-nowrap">
                         <button
+                          type="button"
                           onClick={() =>
                             onDrillTopic({
-                              exam: stat.exam,
+                              exam: activeExam,
                               mode: 'chapter',
                               questionType: 'mixed',
                               sourceMix: 'all',
-                              difficulty: 'exam',
-                              subject: stat.subject,
-                              chapter: stat.chapter,
-                              topic: stat.topic,
-                              targetCount: 5,
-                              durationMinutes: 15,
+                              difficulty: c.quadrant === 'concept_gap' ? 'foundation' : 'exam',
+                              subject: c.subject,
+                              chapter: c.chapter,
+                              topic: '',
+                              subjects: [c.subject],
+                              chapters: [c.chapter],
+                              targetCount: 10,
+                              durationMinutes: 18,
                             })
                           }
-                          className="text-xs font-medium text-blue-700 hover:text-blue-800 hover:underline"
+                          className="font-semibold text-blue-700 hover:underline"
                         >
                           Drill
                         </button>
                       </td>
                     </tr>
                   );
-                })}
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Integrated CBT Mock Attempts History */}
+      {cbtHistory.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900">CBT Mock Test History</h2>
+            <span className="text-xs text-slate-500 font-mono tabular-nums">
+              {cbtHistory.length} recorded
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="py-2.5 px-6 font-semibold">Paper</th>
+                  <th className="py-2.5 px-4 font-semibold">Length</th>
+                  <th className="py-2.5 px-4 font-semibold">Score</th>
+                  <th className="py-2.5 px-4 font-semibold">Accuracy</th>
+                  <th className="py-2.5 px-6 font-semibold text-right">Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {cbtHistory.slice(0, 8).map((item) => (
+                  <tr key={item.id} className="hover:bg-slate-50/70">
+                    <td className="py-3 px-6">
+                      <p className="font-semibold text-slate-900">{item.title}</p>
+                      <p className="text-[11px] text-slate-500">{item.shiftLabel}</p>
+                    </td>
+                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap">{item.lengthLabel}</td>
+                    <td className="py-3 px-4 font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                      {item.score} / {item.maxScore}
+                    </td>
+                    <td className="py-3 px-4 font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                      {item.accuracy}%
+                    </td>
+                    <td className="py-3 px-6 text-right text-slate-500 whitespace-nowrap">
+                      {formatDateShort(item.completedAt)}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
-        )}
-      </div>
-
-      {/* Session History */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200">
-          <h2 className="font-display text-base font-semibold text-slate-900">
-            Session log · {getExamSpec(selectedExam).shortName}
-          </h2>
-        </div>
-
-        {examSessions.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            No completed sessions logged for this exam yet.
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-200">
-            {examSessions.map((sess) => {
-              const expanded = expandedSessionId === sess.id;
-              const attempts = sessionAttempts[sess.id] ?? [];
-              return (
-                <div key={sess.id}>
-                  <button
-                    onClick={() => void handleToggleSession(sess.id)}
-                    className="w-full px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50 transition-colors text-left"
-                  >
-                    <div>
-                      <p className="text-sm font-medium text-slate-900 capitalize">
-                        {sess.mode} session
-                        {sess.subject ? ` · ${sess.subject}` : ''}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {sess.questionType.toUpperCase()} · {sess.difficulty} ·{' '}
-                        {sess.answeredCount} answered
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-4 shrink-0">
-                      <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
-                        {sess.score}/{sess.maxScore}
-                      </span>
-                      {expanded ? (
-                        <ChevronUp className="w-4 h-4 text-slate-400" />
-                      ) : (
-                        <ChevronDown className="w-4 h-4 text-slate-400" />
-                      )}
-                    </div>
-                  </button>
-
-                  {expanded && (
-                    <div className="px-6 pb-5 pt-2 bg-slate-50 border-t border-slate-100 space-y-3">
-                      {loadingAttempts && attempts.length === 0 ? (
-                        <p className="text-xs text-slate-500">Loading attempts...</p>
-                      ) : attempts.length === 0 ? (
-                        <p className="text-xs text-slate-500">No individual attempts saved.</p>
-                      ) : (
-                        attempts.map((a, idx) => (
-                          <div key={a.id} className="text-xs space-y-1 pb-2.5 border-b border-slate-200 last:border-b-0 last:pb-0">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-slate-500">
-                                Q{idx + 1} · {a.topic}
-                              </span>
-                              <span
-                                className={`font-medium ${
-                                  a.result === 'correct'
-                                    ? 'text-emerald-700'
-                                    : a.result === 'incorrect'
-                                    ? 'text-red-700'
-                                    : 'text-slate-500'
-                                }`}
-                              >
-                                {a.result} ({a.marksDelta > 0 ? `+${a.marksDelta}` : a.marksDelta})
-                              </span>
-                            </div>
-                            <p className="text-slate-800">{a.prompt}</p>
-                            <p className="font-mono text-slate-500">
-                              Key: {a.correctAnswer}
-                              {a.studentAnswer ? ` · You: ${a.studentAnswer}` : ''}
-                            </p>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+        </section>
+      )}
     </div>
   );
 }

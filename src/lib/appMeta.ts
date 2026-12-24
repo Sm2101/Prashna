@@ -9,8 +9,9 @@
  * - v2.3.0: NTA-style CBT Exam Simulator & 10-year paper presets in Tests tab
  * - v2.3.1: Exact full-length CBT blueprints (75Q JEE Main, 180Q NEET 720M, 150Q CUET) & 3-exit fullscreen lock
  * - v2.4.0: Vector SVG diagrams (ray optics, graphs, FBDs, cis/trans structures) & true exam-caliber rigor
+ * - v2.5.0: Guided 6-step Practice wizard, Firestore cloud paperBank directory, animated StudyLoader, Profile tab, 8 themes, redesigned Overview & Smart Analytics
  */
-export const APP_VERSION = 'v2.4.0';
+export const APP_VERSION = 'v2.5.0';
 export const APP_CREATED_YEAR = 2026;
 export const APP_CREDIT_TEXT = 'Made with ❣️ by SUMIT in INDIA';
 

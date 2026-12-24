@@ -122,6 +122,16 @@ service cloud.firestore {
         && data.lastActiveDate.size() == 10
         && data.lastActiveDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.onboardingComplete is bool
+        && (!('avatarDataUrl' in data) || (
+          data.avatarDataUrl is string
+          && data.avatarDataUrl.size() <= 140000
+          && (data.avatarDataUrl.size() == 0 || data.avatarDataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        ))
+        && (!('targetExamDates' in data) || (
+          data.targetExamDates is map
+          && data.targetExamDates.size() <= 6
+          && data.targetExamDates.keys().hasOnly(['jee_main', 'jee_advanced', 'neet_ug', 'cbse_12', 'cbse_10', 'cuet_ug'])
+        ))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -376,6 +386,49 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPaperBankMeta(data, paperId) {
+      return data.paperId is string
+        && data.paperId == paperId
+        && isValidId(data.paperId)
+        && isValidExam(data.exam)
+        && data.year is number && data.year >= 2000 && data.year <= 2035
+        && data.shiftLabel is string && data.shiftLabel.size() >= 1 && data.shiftLabel.size() <= 120
+        && data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 250
+        && isValidStringArray(data.subjects, 12)
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaperBankSection(data, paperId, sectionId) {
+      return data.paperId is string
+        && data.paperId == paperId
+        && isValidId(data.paperId)
+        && data.sectionId is string
+        && data.sectionId == sectionId
+        && isValidId(data.sectionId)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
+        && data.questionCount is number && data.questionCount >= 1 && data.questionCount <= 120
+        && data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 20
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPaperBankChunk(data, paperId, sectionId) {
+      return data.paperId is string
+        && data.paperId == paperId
+        && isValidId(data.paperId)
+        && data.sectionId is string
+        && data.sectionId == sectionId
+        && isValidId(data.sectionId)
+        && data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex <= 30
+        && data.questionCount is number && data.questionCount >= 1 && data.questionCount <= 20
+        && data.questionsJson is string && data.questionsJson.size() >= 2 && data.questionsJson.size() <= 450000
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
     // ---- Student Profile (PII isolated to owner) ----
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -408,7 +461,7 @@ service cloud.firestore {
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'targetExams', 'activeExam', 'studentClass',
-            'dailyGoal', 'onboardingComplete', 'updatedAt'
+            'dailyGoal', 'onboardingComplete', 'avatarDataUrl', 'targetExamDates', 'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'currentStreak', 'longestStreak', 'totalAttempted',
@@ -802,6 +855,90 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // ---- Shared Cloud Question Paper Directory (no PII, readable by signed-in students) ----
+    match /paperBank/{paperId} {
+      allow get: if isValidId(paperId) && isSignedIn();
+      allow list: if isSignedIn();
+
+      allow create: if isValidId(paperId)
+        && isVerified()
+        && isValidPaperBankMeta(incoming(), paperId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().keys().hasAll([
+          'paperId', 'exam', 'year', 'shiftLabel',
+          'totalQuestions', 'subjects', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'paperId', 'exam', 'year', 'shiftLabel',
+          'totalQuestions', 'subjects', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(paperId)
+        && isAdmin()
+        && isValidPaperBankMeta(incoming(), paperId)
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(paperId) && isAdmin();
+
+      match /sections/{sectionId} {
+        allow get: if isValidId(paperId) && isValidId(sectionId) && isSignedIn();
+        allow list: if isValidId(paperId) && isSignedIn();
+
+        allow create: if isValidId(paperId)
+          && isValidId(sectionId)
+          && isVerified()
+          && isValidPaperBankSection(incoming(), paperId, sectionId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().keys().hasAll([
+            'paperId', 'sectionId', 'label', 'subject',
+            'questionCount', 'chunkCount', 'createdBy', 'createdAt'
+          ])
+          && incoming().keys().hasOnly([
+            'paperId', 'sectionId', 'label', 'subject',
+            'questionCount', 'chunkCount', 'createdBy', 'createdAt'
+          ])
+          && incoming().createdAt == request.time;
+
+        allow update: if isValidId(paperId)
+          && isValidId(sectionId)
+          && isAdmin()
+          && isValidPaperBankSection(incoming(), paperId, sectionId);
+
+        allow delete: if isValidId(paperId) && isValidId(sectionId) && isAdmin();
+
+        match /chunks/{chunkId} {
+          allow get: if isValidId(paperId) && isValidId(sectionId) && isValidId(chunkId) && isSignedIn();
+          allow list: if isValidId(paperId) && isValidId(sectionId) && isSignedIn();
+
+          allow create: if isValidId(paperId)
+            && isValidId(sectionId)
+            && isValidId(chunkId)
+            && isVerified()
+            && isValidPaperBankChunk(incoming(), paperId, sectionId)
+            && incoming().createdBy == request.auth.uid
+            && incoming().keys().hasAll([
+              'paperId', 'sectionId', 'chunkIndex', 'questionCount',
+              'questionsJson', 'createdBy', 'createdAt'
+            ])
+            && incoming().keys().hasOnly([
+              'paperId', 'sectionId', 'chunkIndex', 'questionCount',
+              'questionsJson', 'createdBy', 'createdAt'
+            ])
+            && incoming().createdAt == request.time;
+
+          allow update: if isValidId(paperId)
+            && isValidId(sectionId)
+            && isValidId(chunkId)
+            && isAdmin()
+            && isValidPaperBankChunk(incoming(), paperId, sectionId);
+
+          allow delete: if isValidId(paperId) && isValidId(sectionId) && isValidId(chunkId) && isAdmin();
+        }
+      }
     }
   }
 }

@@ -34,6 +34,7 @@ import {
 } from '../lib/resumeSession';
 import { MathText } from './MathText';
 import { QuestionDiagram } from './QuestionDiagram';
+import { StudyLoader } from './StudyLoader';
 import type {
   AttemptResult,
   CommunityDraft,
@@ -129,6 +130,7 @@ export function PracticeArenaView({
   const [answers, setAnswers] = useState<Record<string, QuestionAnswerState>>({});
   const [currentIdx, setCurrentIdx] = useState(0);
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [loadPercent, setLoadPercent] = useState(14);
   const [loadingMore, setLoadingMore] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [showHint, setShowHint] = useState(false);
@@ -167,7 +169,11 @@ export function PracticeArenaView({
 
   const loadInitialSession = useCallback(async () => {
     setLoadingInitial(true);
+    setLoadPercent(16);
     setErrorMsg('');
+    const ticker = window.setInterval(() => {
+      setLoadPercent((p) => (p < 88 ? p + 6 : p));
+    }, 650);
     try {
       // 1. Resume saved session instantly
       if (config.resumeSession) {
@@ -251,6 +257,8 @@ export function PracticeArenaView({
         err instanceof Error ? err.message : 'Unable to start practice session.'
       );
     } finally {
+      window.clearInterval(ticker);
+      setLoadPercent(100);
       setLoadingInitial(false);
     }
   }, [config]);
@@ -779,34 +787,17 @@ export function PracticeArenaView({
     }
   };
 
-  // Loading initial batch
+  // Loading initial batch with animated StudyLoader
   if (loadingInitial) {
     return (
-      <div className="max-w-5xl mx-auto py-8">
-        <button
-          onClick={() => onExit(false)}
-          className="inline-flex items-center gap-1.5 text-sm text-slate-600 hover:text-slate-900 mb-6"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back
-        </button>
-        <div className="bg-white border border-slate-200 rounded-xl p-8 space-y-5">
-          <div className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
-            <Loader2 className="w-4 h-4 animate-spin text-blue-700" />
-            <span>
-              Preparing Question 1 ({examSpec.shortName}) — the rest load in background...
-            </span>
-          </div>
-          <div className="h-4 w-1/3 bg-slate-100 rounded skeleton-pulse" />
-          <div className="h-20 w-full bg-slate-100 rounded skeleton-pulse" />
-          <div className="grid sm:grid-cols-2 gap-3 pt-2">
-            <div className="h-12 bg-slate-100 rounded-lg skeleton-pulse" />
-            <div className="h-12 bg-slate-100 rounded-lg skeleton-pulse" />
-            <div className="h-12 bg-slate-100 rounded-lg skeleton-pulse" />
-            <div className="h-12 bg-slate-100 rounded-lg skeleton-pulse" />
-          </div>
-        </div>
-      </div>
+      <StudyLoader
+        mode="practice"
+        percent={loadPercent}
+        title={`Setting up ${examSpec.shortName} practice`}
+        subtitle="Calibrating questions to your selected chapters, format & difficulty..."
+        cancelLabel="Back"
+        onCancel={() => onExit(false)}
+      />
     );
   }
 

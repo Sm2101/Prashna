@@ -1,14 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
+  Check,
   Compass,
   Infinity as InfinityIcon,
+  Search,
+  Sparkles,
   Target,
   Timer,
   Trash2,
   WifiOff,
 } from 'lucide-react';
-import { EXAM_LIST, getExamSpec } from '../data/examCatalog';
+import { getExamSpec } from '../data/examCatalog';
 import { clearOfflinePack, getOfflinePack } from '../lib/offlinePack';
 import type {
   DifficultyLevel,
@@ -24,86 +28,175 @@ interface PracticeHubViewProps {
   activeExam: ExamId;
   topicStats: TopicStat[];
   onStartSession: (config: PracticeConfig) => void;
-  onChangeExam: (exam: ExamId) => void;
 }
+
+const STEPS = [
+  { num: 1, title: 'Mode', subtitle: 'How do you want to practice?' },
+  { num: 2, title: 'Format', subtitle: 'Choose question type' },
+  { num: 3, title: 'Source', subtitle: 'Pick question style' },
+  { num: 4, title: 'Difficulty', subtitle: 'Match your target level' },
+  { num: 5, title: 'Syllabus', subtitle: 'Multi-select subjects, chapters & topics' },
+  { num: 6, title: 'Launch', subtitle: 'Review & start session' },
+] as const;
 
 export function PracticeHubView({
   activeExam,
   topicStats,
   onStartSession,
-  onChangeExam,
 }: PracticeHubViewProps) {
-  const [exam, setExam] = useState<ExamId>(activeExam);
+  const examSpec = getExamSpec(activeExam);
+
+  const [step, setStep] = useState(1);
   const [mode, setMode] = useState<PracticeMode>('chapter');
   const [questionType, setQuestionType] = useState<QuestionFormatPreference>('mixed');
   const [sourceMix, setSourceMix] = useState<SourceMix>('all');
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('exam');
-  const [subject, setSubject] = useState('');
-  const [chapter, setChapter] = useState('');
-  const [topic, setTopic] = useState('');
-  const [targetCount, setTargetCount] = useState(10);
-  const [durationMinutes, setDurationMinutes] = useState(25);
+
+  const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
+  const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
+  const [selectedTopics, setSelectedTopics] = useState<string[]>([]);
+  const [chapterSearch, setChapterSearch] = useState('');
+
+  const [targetCount, setTargetCount] = useState(15);
+  const [durationMinutes, setDurationMinutes] = useState(examSpec.defaultDurationMinutes);
   const [seedQuery, setSeedQuery] = useState('');
   const [error, setError] = useState('');
   const [offlineTick, setOfflineTick] = useState(0);
 
-  const examSpec = getExamSpec(exam);
+  // Reset syllabus picks when the sidebar activeExam changes
+  useEffect(() => {
+    setSelectedSubjects([]);
+    setSelectedChapters([]);
+    setSelectedTopics([]);
+    setChapterSearch('');
+    setDurationMinutes(getExamSpec(activeExam).defaultDurationMinutes);
+  }, [activeExam]);
+
   const offlineQuestions = useMemo(
-    () => getOfflinePack(exam),
+    () => getOfflinePack(activeExam),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [exam, offlineTick]
+    [activeExam, offlineTick]
   );
 
-  const selectedSubjectObj = useMemo(
-    () => examSpec.subjects.find((s) => s.name === subject) ?? null,
-    [examSpec, subject]
-  );
+  // Available chapters based on selected subjects (or all subjects if none explicitly checked)
+  const availableChapters = useMemo(() => {
+    const activeSubjectObjs =
+      selectedSubjects.length > 0
+        ? examSpec.subjects.filter((s) => selectedSubjects.includes(s.name))
+        : examSpec.subjects;
+    const rows: { subject: string; name: string; topics: string[] }[] = [];
+    for (const s of activeSubjectObjs) {
+      for (const ch of s.chapters) {
+        rows.push({ subject: s.name, name: ch.name, topics: ch.topics });
+      }
+    }
+    return rows;
+  }, [examSpec.subjects, selectedSubjects]);
 
-  const selectedChapterObj = useMemo(
-    () => selectedSubjectObj?.chapters.find((c) => c.name === chapter) ?? null,
-    [selectedSubjectObj, chapter]
-  );
+  const filteredChapters = useMemo(() => {
+    const q = chapterSearch.trim().toLowerCase();
+    if (!q) return availableChapters;
+    return availableChapters.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.subject.toLowerCase().includes(q) ||
+        c.topics.some((t) => t.toLowerCase().includes(q))
+    );
+  }, [availableChapters, chapterSearch]);
+
+  // Available topics based on selected chapters (or none shown until chapters selected so screen stays clean)
+  const availableTopics = useMemo(() => {
+    if (selectedChapters.length === 0) return [];
+    const rows: { subject: string; chapter: string; topic: string }[] = [];
+    for (const ch of availableChapters) {
+      if (selectedChapters.includes(ch.name)) {
+        for (const t of ch.topics) {
+          rows.push({ subject: ch.subject, chapter: ch.name, topic: t });
+        }
+      }
+    }
+    return rows;
+  }, [availableChapters, selectedChapters]);
 
   const weakTopicsForExam = useMemo(
     () =>
       topicStats
-        .filter((t) => t.exam === exam && t.status !== 'strong')
+        .filter((t) => t.exam === activeExam && t.status !== 'strong')
         .sort((a, b) => a.masteryScore - b.masteryScore)
-        .slice(0, 5),
-    [topicStats, exam]
+        .slice(0, 6),
+    [topicStats, activeExam]
   );
 
-  const handleExamSelect = (nextExam: ExamId) => {
-    setExam(nextExam);
-    setSubject('');
-    setChapter('');
-    setTopic('');
-    setDurationMinutes(getExamSpec(nextExam).defaultDurationMinutes);
-    onChangeExam(nextExam);
+  const toggleItem = (list: string[], setList: (next: string[]) => void, value: string) => {
+    if (list.includes(value)) {
+      setList(list.filter((v) => v !== value));
+    } else {
+      setList([...list, value]);
+    }
   };
 
-  const handleLaunch = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
+  const handleToggleSubject = (subjName: string) => {
+    const nextSubjects = selectedSubjects.includes(subjName)
+      ? selectedSubjects.filter((s) => s !== subjName)
+      : [...selectedSubjects, subjName];
+    setSelectedSubjects(nextSubjects);
 
-    if (mode === 'timed' && (targetCount < 1 || targetCount > 60)) {
-      setError('Choose between 1 and 60 questions for a timed test.');
+    // Prune chapters/topics that no longer belong to selected subjects
+    if (nextSubjects.length > 0) {
+      const validCh = new Set(
+        examSpec.subjects
+          .filter((s) => nextSubjects.includes(s.name))
+          .flatMap((s) => s.chapters.map((c) => c.name))
+      );
+      const prunedCh = selectedChapters.filter((c) => validCh.has(c));
+      setSelectedChapters(prunedCh);
+
+      const validTopics = new Set(
+        examSpec.subjects
+          .filter((s) => nextSubjects.includes(s.name))
+          .flatMap((s) => s.chapters.filter((c) => prunedCh.includes(c.name)).flatMap((c) => c.topics))
+      );
+      setSelectedTopics(selectedTopics.filter((t) => validTopics.has(t)));
+    }
+  };
+
+  const handleToggleChapter = (chName: string) => {
+    const nextChapters = selectedChapters.includes(chName)
+      ? selectedChapters.filter((c) => c !== chName)
+      : [...selectedChapters, chName];
+    setSelectedChapters(nextChapters);
+
+    const validTopics = new Set(
+      availableChapters
+        .filter((c) => nextChapters.includes(c.name))
+        .flatMap((c) => c.topics)
+    );
+    setSelectedTopics(selectedTopics.filter((t) => validTopics.has(t)));
+  };
+
+  const handleLaunch = () => {
+    setError('');
+    if (mode !== 'endless' && (targetCount < 1 || targetCount > 60)) {
+      setError('Choose between 1 and 60 questions.');
       return;
     }
     if (mode === 'timed' && (durationMinutes < 2 || durationMinutes > 180)) {
-      setError('Set test duration between 2 and 180 minutes.');
+      setError('Set duration between 2 and 180 minutes.');
       return;
     }
 
     onStartSession({
-      exam,
+      exam: activeExam,
       mode,
       questionType,
       sourceMix,
       difficulty,
-      subject,
-      chapter,
-      topic,
+      subject: selectedSubjects.length === 1 ? selectedSubjects[0] : selectedSubjects.join(', ').slice(0, 80),
+      chapter: selectedChapters.length === 1 ? selectedChapters[0] : selectedChapters.join(', ').slice(0, 120),
+      topic: selectedTopics.length === 1 ? selectedTopics[0] : selectedTopics.join(', ').slice(0, 120),
+      subjects: selectedSubjects,
+      chapters: selectedChapters,
+      topics: selectedTopics,
       targetCount: mode === 'endless' ? 0 : targetCount,
       durationMinutes,
       focusTopics:
@@ -120,56 +213,67 @@ export function PracticeHubView({
 
   const modes: { id: PracticeMode; label: string; desc: string; icon: typeof Timer }[] = [
     {
+      id: 'chapter',
+      label: 'Custom Syllabus',
+      desc: 'Multi-select subjects, split chapters & specific topics.',
+      icon: Compass,
+    },
+    {
       id: 'timed',
-      label: 'Timed Test',
-      desc: 'Exam-hall countdown, full palette, final score report',
+      label: 'Timed Drill',
+      desc: 'Countdown timer, palette, and negative-marking scorecard.',
       icon: Timer,
+    },
+    {
+      id: 'targeted',
+      label: 'Weak-Area Booster',
+      desc: 'Automatically prioritizes your lowest-mastery concepts.',
+      icon: Target,
     },
     {
       id: 'endless',
       label: 'Endless Stream',
-      desc: 'Never-ending practice with automatic background prefetch',
+      desc: 'Continuous adaptive questions until you finish.',
       icon: InfinityIcon,
-    },
-    {
-      id: 'targeted',
-      label: 'Targeted Weak-Area',
-      desc: 'Prioritizes your lowest-mastery chapters automatically',
-      icon: Target,
-    },
-    {
-      id: 'chapter',
-      label: 'Chapter & Topic',
-      desc: 'Focused drill on a specific subject, chapter, or topic',
-      icon: Compass,
     },
   ];
 
+  const currentStepMeta = STEPS[step - 1];
+
   return (
-    <div className="max-w-5xl space-y-8">
-      <div>
-        <h1 className="font-display text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
-          Build a practice session
-        </h1>
-        <p className="text-sm text-slate-600 mt-1">
-          Configure exam, mode, question format (MCQ or numerical), source mix, and syllabus focus.
-        </p>
+    <div className="max-w-4xl mx-auto space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium text-blue-700 mb-1">
+            {examSpec.shortName} · {examSpec.markingSummary}
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+            Guided Practice Builder
+          </h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Step through the options below — exam switches anytime from the sidebar.
+          </p>
+        </div>
+
+        <span className="text-xs font-mono font-semibold text-slate-500 tabular-nums self-start sm:self-auto">
+          Step {step} of {STEPS.length}
+        </span>
       </div>
 
-      {/* Offline Question Pack quick launch */}
+      {/* Offline Question Pack strip */}
       {offlineQuestions.length > 0 && (
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
               <WifiOff className="w-4 h-4 text-amber-700" />
             </div>
-            <div>
-              <p className="text-sm font-semibold text-slate-900">
-                Offline Question Pack · {examSpec.shortName}
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-900 truncate">
+                Offline Pack ready · {offlineQuestions.length} {examSpec.shortName} Qs
               </p>
-              <p className="text-xs text-slate-500 mt-0.5">
-                <span className="font-mono tabular-nums">{offlineQuestions.length}</span> cached{' '}
-                {offlineQuestions.length === 1 ? 'question' : 'questions'} ready on this device — practice anytime with zero wait or internet.
+              <p className="text-xs text-slate-500">
+                Practice cached questions immediately with zero wait.
               </p>
             </div>
           </div>
@@ -177,7 +281,7 @@ export function PracticeHubView({
             <button
               type="button"
               onClick={() => {
-                clearOfflinePack(exam);
+                clearOfflinePack(activeExam);
                 setOfflineTick((t) => t + 1);
               }}
               aria-label="Clear offline pack"
@@ -189,7 +293,7 @@ export function PracticeHubView({
               type="button"
               onClick={() =>
                 onStartSession({
-                  exam,
+                  exam: activeExam,
                   mode: 'chapter',
                   questionType: 'mixed',
                   sourceMix: 'all',
@@ -197,13 +301,13 @@ export function PracticeHubView({
                   subject: '',
                   chapter: '',
                   topic: '',
-                  targetCount: offlineQuestions.length,
-                  durationMinutes: Math.max(5, offlineQuestions.length * 2),
+                  targetCount: Math.min(20, offlineQuestions.length),
+                  durationMinutes: Math.max(5, Math.min(20, offlineQuestions.length) * 2),
                   presetQuestions: offlineQuestions.slice(0, 20),
                   isOfflinePack: true,
                 })
               }
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
             >
               Launch offline
               <ArrowRight className="w-3.5 h-3.5" />
@@ -212,289 +316,546 @@ export function PracticeHubView({
         </div>
       )}
 
-      <form onSubmit={handleLaunch} className="space-y-6">
-        {/* Exam Selector */}
-        <section className="bg-white border border-slate-200 rounded-xl p-6">
-          <p className="text-sm font-medium text-slate-900 mb-3">1. Choose exam</p>
-          <div className="flex flex-wrap gap-2">
-            {EXAM_LIST.map((item) => {
-              const active = exam === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleExamSelect(item.id)}
-                  className={`px-3.5 py-2 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                    active
+      {/* Horizontal Stepper Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4">
+        <div className="grid grid-cols-6 gap-1.5 sm:gap-2">
+          {STEPS.map((s) => {
+            const done = step > s.num;
+            const current = step === s.num;
+            return (
+              <button
+                key={s.num}
+                type="button"
+                onClick={() => setStep(s.num)}
+                className={`flex flex-col items-center gap-1.5 py-2 px-1 rounded-lg transition-colors text-center ${
+                  current
+                    ? 'bg-blue-50 text-blue-700'
+                    : done
+                    ? 'text-emerald-700 hover:bg-slate-50'
+                    : 'text-slate-400 hover:text-slate-600'
+                }`}
+              >
+                <span
+                  className={`w-6 h-6 rounded-full text-[11px] font-mono font-semibold flex items-center justify-center border ${
+                    current
                       ? 'bg-blue-700 text-white border-blue-700'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                      : done
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'border-slate-200 text-slate-500'
                   }`}
                 >
-                  {item.shortName}
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-xs text-slate-500 mt-3">
-            {examSpec.name} · {examSpec.conductingBody} · {examSpec.markingSummary}
-          </p>
-        </section>
+                  {done ? <Check className="w-3.5 h-3.5" /> : s.num}
+                </span>
+                <span className="text-[11px] font-medium hidden sm:block truncate w-full">
+                  {s.title}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-        {/* Mode Selector */}
-        <section className="bg-white border border-slate-200 rounded-xl p-6">
-          <p className="text-sm font-medium text-slate-900 mb-3">2. Select practice mode</p>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {modes.map((m) => {
-              const Icon = m.icon;
-              const active = mode === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setMode(m.id)}
-                  className={`text-left p-4 rounded-lg border transition-colors ${
-                    active
-                      ? 'border-blue-600 bg-blue-50/50 text-slate-900'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 mb-2.5 ${active ? 'text-blue-700' : 'text-slate-500'}`} />
-                  <p className="text-sm font-semibold text-slate-900">{m.label}</p>
-                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">{m.desc}</p>
-                </button>
-              );
-            })}
+      {/* Main Step Dialog Card */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 min-h-[340px] flex flex-col justify-between">
+        <div className="space-y-5">
+          <div>
+            <h2 className="font-display text-xl font-bold text-slate-900">
+              {currentStepMeta.num}. {currentStepMeta.subtitle}
+            </h2>
           </div>
 
-          {mode === 'targeted' && (
-            <div className="mt-4 pt-4 border-t border-slate-200">
-              <p className="text-xs font-medium text-slate-700 mb-1.5">
-                Auto-selected weak topics for {examSpec.shortName}:
-              </p>
-              {weakTopicsForExam.length > 0 ? (
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  {weakTopicsForExam
-                    .map((t) => `${t.topic} (${t.masteryScore}%)`)
-                    .join(' · ')}
-                </p>
-              ) : (
-                <p className="text-xs text-slate-500">
-                  No weak topics logged yet for this exam—we’ll run a mixed diagnostic across core
-                  chapters to calibrate your mastery map.
-                </p>
+          {/* STEP 1: Practice Mode */}
+          {step === 1 && (
+            <div className="space-y-4">
+              <div className="grid sm:grid-cols-2 gap-3">
+                {modes.map((m) => {
+                  const Icon = m.icon;
+                  const active = mode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setMode(m.id)}
+                      className={`text-left p-5 rounded-xl border transition-all ${
+                        active
+                          ? 'border-blue-600 bg-blue-50/60'
+                          : 'border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between">
+                        <Icon className={`w-5 h-5 ${active ? 'text-blue-700' : 'text-slate-500'}`} />
+                        {active && (
+                          <span className="w-5 h-5 rounded-full bg-blue-700 text-white flex items-center justify-center">
+                            <Check className="w-3 h-3" />
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm font-semibold text-slate-900 mt-3">{m.label}</p>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">{m.desc}</p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {mode === 'targeted' && (
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                  <span className="font-semibold text-slate-900">Focus queue: </span>
+                  {weakTopicsForExam.length > 0
+                    ? weakTopicsForExam.map((t) => `${t.topic} (${t.masteryScore}%)`).join(' · ')
+                    : 'No weak topics recorded yet — we will run a mixed diagnostic to calibrate.'}
+                </div>
               )}
             </div>
           )}
-        </section>
 
-        {/* Format, Source, Difficulty */}
-        <section className="bg-white border border-slate-200 rounded-xl p-6 grid md:grid-cols-3 gap-6">
-          <div>
-            <p className="text-sm font-medium text-slate-900 mb-2.5">3. Question type</p>
-            <div className="flex p-1 bg-slate-100 rounded-lg gap-1">
+          {/* STEP 2: Question Type */}
+          {step === 2 && (
+            <div className="grid sm:grid-cols-3 gap-3">
               {(
                 [
-                  { id: 'mcq', label: 'MCQ' },
-                  { id: 'numerical', label: 'Numerical' },
-                  { id: 'mixed', label: 'Mixed' },
+                  {
+                    id: 'mixed',
+                    label: 'Mixed Format',
+                    desc: 'Balanced blend of single-correct MCQs and integer/numerical problems.',
+                  },
+                  {
+                    id: 'mcq',
+                    label: 'MCQ Only',
+                    desc: '4-option objective questions with realistic exam distractors.',
+                  },
+                  {
+                    id: 'numerical',
+                    label: 'Numerical / Integer',
+                    desc: 'Open-ended numeric entry questions matching Section B.',
+                  },
                 ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setQuestionType(opt.id)}
-                  className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    questionType === opt.id
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+              ).map((opt) => {
+                const active = questionType === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setQuestionType(opt.id)}
+                    className={`text-left p-5 rounded-xl border transition-all ${
+                      active
+                        ? 'border-blue-600 bg-blue-50/60'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <p className="text-sm font-semibold text-slate-900">{opt.label}</p>
+                    <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{opt.desc}</p>
+                  </button>
+                );
+              })}
             </div>
-          </div>
+          )}
 
-          <div>
-            <p className="text-sm font-medium text-slate-900 mb-2.5">4. Question source</p>
-            <div className="flex p-1 bg-slate-100 rounded-lg gap-1">
+          {/* STEP 3: Question Source */}
+          {step === 3 && (
+            <div className="grid sm:grid-cols-3 gap-3">
               {(
                 [
-                  { id: 'all', label: 'All' },
-                  { id: 'pyq', label: 'PYQ Style' },
-                  { id: 'generated', label: 'New Infinite' },
+                  {
+                    id: 'all',
+                    label: 'Balanced Mix',
+                    desc: 'Combines previous-year style concepts with fresh problem twists.',
+                  },
+                  {
+                    id: 'pyq',
+                    label: 'PYQ Style',
+                    desc: 'Prioritizes authentic past-paper patterns and recurring concepts.',
+                  },
+                  {
+                    id: 'generated',
+                    label: 'Fresh Infinite',
+                    desc: 'Brand-new exam-grade questions with crisp numbers & diagrams.',
+                  },
                 ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setSourceMix(opt.id)}
-                  className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    sourceMix === opt.id
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+              ).map((opt) => {
+                const active = sourceMix === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSourceMix(opt.id)}
+                    className={`text-left p-5 rounded-xl border transition-all ${
+                      active
+                        ? 'border-blue-600 bg-blue-50/60'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <p className="text-sm font-semibold text-slate-900">{opt.label}</p>
+                    <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{opt.desc}</p>
+                  </button>
+                );
+              })}
             </div>
-          </div>
+          )}
 
-          <div>
-            <p className="text-sm font-medium text-slate-900 mb-2.5">5. Difficulty</p>
-            <div className="flex p-1 bg-slate-100 rounded-lg gap-1">
+          {/* STEP 4: Difficulty */}
+          {step === 4 && (
+            <div className="grid sm:grid-cols-3 gap-3">
               {(
                 [
-                  { id: 'foundation', label: 'Base' },
-                  { id: 'exam', label: 'Exam' },
-                  { id: 'challenge', label: 'Hard' },
+                  {
+                    id: 'foundation',
+                    label: 'Foundation',
+                    desc: 'NCERT core formulas and direct concept checks for building confidence.',
+                  },
+                  {
+                    id: 'exam',
+                    label: 'Actual Exam Level',
+                    desc: 'True NTA / IIT / Board standard with multi-step logic and graphs.',
+                  },
+                  {
+                    id: 'challenge',
+                    label: 'Challenge / Ranker',
+                    desc: 'Tougher edge cases, tricky traps, and mixed-concept problems.',
+                  },
                 ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setDifficulty(opt.id)}
-                  className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    difficulty === opt.id
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+              ).map((opt) => {
+                const active = difficulty === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setDifficulty(opt.id)}
+                    className={`text-left p-5 rounded-xl border transition-all ${
+                      active
+                        ? 'border-blue-600 bg-blue-50/60'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <p className="text-sm font-semibold text-slate-900">{opt.label}</p>
+                    <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{opt.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* STEP 5: Multi-select Syllabus Scope */}
+          {step === 5 && (
+            <div className="space-y-5">
+              {/* Subjects multi-select */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Subjects ({selectedSubjects.length === 0 ? 'All' : `${selectedSubjects.length} selected`})
+                  </span>
+                  {selectedSubjects.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSubjects([]);
+                      }}
+                      className="text-xs text-blue-700 hover:underline"
+                    >
+                      Clear subjects
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {examSpec.subjects.map((subj) => {
+                    const checked = selectedSubjects.includes(subj.name);
+                    return (
+                      <button
+                        key={subj.id}
+                        type="button"
+                        onClick={() => handleToggleSubject(subj.name)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                          checked
+                            ? 'bg-blue-700 text-white border-blue-700'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-blue-400'
+                        }`}
+                      >
+                        {checked && <Check className="w-3.5 h-3.5" />}
+                        {subj.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Chapters multi-select with search */}
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Chapters ({selectedChapters.length === 0 ? 'All available' : `${selectedChapters.length} selected`})
+                  </span>
+                  <div className="flex items-center gap-3 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedChapters(filteredChapters.map((c) => c.name))}
+                      className="text-blue-700 hover:underline"
+                    >
+                      Select visible
+                    </button>
+                    {selectedChapters.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedChapters([]);
+                          setSelectedTopics([]);
+                        }}
+                        className="text-slate-500 hover:text-slate-900"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="relative mb-2.5">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={chapterSearch}
+                    onChange={(e) => setChapterSearch(e.target.value)}
+                    placeholder="Filter chapters or topics..."
+                    className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/25"
+                  />
+                </div>
+
+                <div className="max-h-56 overflow-y-auto grid sm:grid-cols-2 gap-2 pr-1">
+                  {filteredChapters.map((ch) => {
+                    const checked = selectedChapters.includes(ch.name);
+                    return (
+                      <button
+                        key={`${ch.subject}-${ch.name}`}
+                        type="button"
+                        onClick={() => handleToggleChapter(ch.name)}
+                        className={`text-left px-3 py-2.5 rounded-lg border flex items-start gap-2.5 transition-colors ${
+                          checked
+                            ? 'bg-blue-50 border-blue-500 text-slate-900'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span
+                          className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                            checked
+                              ? 'bg-blue-700 border-blue-700 text-white'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        >
+                          {checked && <Check className="w-3 h-3" />}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold truncate">{ch.name}</span>
+                          <span className="block text-[11px] text-slate-500 truncate">{ch.subject}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Topics multi-select (appears once at least one chapter is checked) */}
+              {availableTopics.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-semibold text-slate-700">
+                      Specific Topics (optional · {selectedTopics.length} selected)
+                    </span>
+                    {selectedTopics.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTopics([])}
+                        className="text-xs text-slate-500 hover:text-slate-900"
+                      >
+                        Clear topics
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                    {availableTopics.map((item) => {
+                      const checked = selectedTopics.includes(item.topic);
+                      return (
+                        <button
+                          key={`${item.chapter}-${item.topic}`}
+                          type="button"
+                          onClick={() => toggleItem(selectedTopics, setSelectedTopics, item.topic)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                            checked
+                              ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
+                              : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300'
+                          }`}
+                        >
+                          {checked && <Check className="w-3 h-3" />}
+                          {item.topic}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Session size, timer, optional keyword */}
+              <div className="grid sm:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
+                {mode !== 'endless' && (
+                  <label className="block">
+                    <span className="text-xs font-medium text-slate-600">Questions</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={targetCount}
+                      onChange={(e) => setTargetCount(Number(e.target.value))}
+                      className="mt-1 w-full px-3 py-2 text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-lg"
+                    />
+                  </label>
+                )}
+
+                {mode === 'timed' && (
+                  <label className="block">
+                    <span className="text-xs font-medium text-slate-600">Duration (min)</span>
+                    <input
+                      type="number"
+                      min={2}
+                      max={180}
+                      value={durationMinutes}
+                      onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                      className="mt-1 w-full px-3 py-2 text-sm font-mono tabular-nums bg-slate-50 border border-slate-200 rounded-lg"
+                    />
+                  </label>
+                )}
+
+                <label
+                  className={`block ${
+                    mode === 'endless'
+                      ? 'sm:col-span-3'
+                      : mode === 'timed'
+                      ? 'sm:col-span-1'
+                      : 'sm:col-span-2'
                   }`}
                 >
-                  {opt.label}
-                </button>
-              ))}
+                  <span className="text-xs font-medium text-slate-600">
+                    Focus keyword (optional)
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={seedQuery}
+                    onChange={(e) => setSeedQuery(e.target.value)}
+                    placeholder="e.g., Snell's law, Cis-Trans isomers, Bayes theorem"
+                    className="mt-1 w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg"
+                  />
+                </label>
+              </div>
             </div>
-          </div>
-        </section>
+          )}
 
-        {/* Syllabus Scope & Test Parameters */}
-        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-          <p className="text-sm font-medium text-slate-900">6. Syllabus scope &amp; length</p>
+          {/* STEP 6: Review & Launch */}
+          {step === 6 && (
+            <div className="space-y-4">
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="text-slate-500">Exam</p>
+                  <p className="text-sm font-semibold text-slate-900 mt-1">{examSpec.name}</p>
+                </div>
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="text-slate-500">Mode</p>
+                  <p className="text-sm font-semibold text-slate-900 mt-1 capitalize">{mode}</p>
+                </div>
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="text-slate-500">Format &amp; Source</p>
+                  <p className="text-sm font-semibold text-slate-900 mt-1 capitalize">
+                    {questionType} · {sourceMix === 'pyq' ? 'PYQ Style' : sourceMix === 'generated' ? 'Fresh Infinite' : 'Mixed'}
+                  </p>
+                </div>
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="text-slate-500">Difficulty</p>
+                  <p className="text-sm font-semibold text-slate-900 mt-1 capitalize">
+                    {difficulty === 'exam' ? 'Actual Exam Level' : difficulty}
+                  </p>
+                </div>
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="text-slate-500">Length</p>
+                  <p className="text-sm font-semibold text-slate-900 mt-1 font-mono tabular-nums">
+                    {mode === 'endless'
+                      ? 'Endless'
+                      : `${targetCount} Qs${mode === 'timed' ? ` · ${durationMinutes} min` : ''}`}
+                  </p>
+                </div>
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                  <p className="text-slate-500">Subjects</p>
+                  <p className="text-sm font-semibold text-slate-900 mt-1 truncate">
+                    {selectedSubjects.length > 0 ? selectedSubjects.join(', ') : 'All subjects'}
+                  </p>
+                </div>
+              </div>
 
-          <div className="grid sm:grid-cols-3 gap-4">
-            <label className="block">
-              <span className="text-xs font-medium text-slate-600">Subject</span>
-              <select
-                value={subject}
-                onChange={(e) => {
-                  setSubject(e.target.value);
-                  setChapter('');
-                  setTopic('');
-                }}
-                className="mt-1.5 w-full px-3 py-2.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
-              >
-                <option value="">All subjects</option>
-                {examSpec.subjects.map((s) => (
-                  <option key={s.id} value={s.name}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+              {(selectedChapters.length > 0 || selectedTopics.length > 0 || seedQuery.trim()) && (
+                <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 text-xs text-slate-700 space-y-1.5">
+                  {selectedChapters.length > 0 && (
+                    <p>
+                      <span className="font-semibold text-slate-900">Chapters ({selectedChapters.length}):</span>{' '}
+                      {selectedChapters.join(' · ')}
+                    </p>
+                  )}
+                  {selectedTopics.length > 0 && (
+                    <p>
+                      <span className="font-semibold text-slate-900">Topics ({selectedTopics.length}):</span>{' '}
+                      {selectedTopics.join(' · ')}
+                    </p>
+                  )}
+                  {seedQuery.trim() && (
+                    <p>
+                      <span className="font-semibold text-slate-900">Keyword:</span> {seedQuery.trim()}
+                    </p>
+                  )}
+                </div>
+              )}
 
-            <label className="block">
-              <span className="text-xs font-medium text-slate-600">Chapter</span>
-              <select
-                value={chapter}
-                disabled={!selectedSubjectObj}
-                onChange={(e) => {
-                  setChapter(e.target.value);
-                  setTopic('');
-                }}
-                className="mt-1.5 w-full px-3 py-2.5 text-sm bg-white border border-slate-200 rounded-lg disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
-              >
-                <option value="">All chapters</option>
-                {(selectedSubjectObj?.chapters ?? []).map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block">
-              <span className="text-xs font-medium text-slate-600">Topic</span>
-              <select
-                value={topic}
-                disabled={!selectedChapterObj}
-                onChange={(e) => setTopic(e.target.value)}
-                className="mt-1.5 w-full px-3 py-2.5 text-sm bg-white border border-slate-200 rounded-lg disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
-              >
-                <option value="">All topics</option>
-                {(selectedChapterObj?.topics ?? []).map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="grid sm:grid-cols-3 gap-4 pt-2">
-            {mode !== 'endless' && (
-              <label className="block">
-                <span className="text-xs font-medium text-slate-600">Questions</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={targetCount}
-                  onChange={(e) => setTargetCount(Number(e.target.value))}
-                  className="mt-1.5 w-full px-3 py-2.5 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
-                />
-              </label>
-            )}
-
-            {mode === 'timed' && (
-              <label className="block">
-                <span className="text-xs font-medium text-slate-600">Duration (minutes)</span>
-                <input
-                  type="number"
-                  min={2}
-                  max={180}
-                  value={durationMinutes}
-                  onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                  className="mt-1.5 w-full px-3 py-2.5 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
-                />
-              </label>
-            )}
-
-            <label className={`block ${mode === 'endless' ? 'sm:col-span-3' : mode === 'timed' ? 'sm:col-span-1' : 'sm:col-span-2'}`}>
-              <span className="text-xs font-medium text-slate-600">Custom focus keyword (optional)</span>
-              <input
-                type="text"
-                maxLength={120}
-                value={seedQuery}
-                onChange={(e) => setSeedQuery(e.target.value)}
-                placeholder="e.g., Snell's law prism, Aldol condensation, Bayes theorem"
-                className="mt-1.5 w-full px-3 py-2.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
-              />
-            </label>
-          </div>
-        </section>
+              <div className="flex items-start gap-2.5 text-xs text-slate-500 pt-1">
+                <Sparkles className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+                <span>
+                  Questions include worked derivations and inline SVG diagrams wherever graphs, circuits, optics, or organic structures are required.
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
 
         {error && (
-          <p role="alert" className="text-sm text-red-700">
+          <p role="alert" className="text-xs font-medium text-red-700">
             {error}
           </p>
         )}
 
-        <div className="flex items-center justify-between pt-2">
-          <p className="text-xs text-slate-500">
-            {mode === 'endless'
-              ? 'Prefetches continuously until you end the session.'
-              : `Session starts with fresh ${sourceMix === 'pyq' ? 'PYQ-grounded' : 'exam-grade'} questions.`}
-          </p>
+        {/* Wizard Footer Navigation */}
+        <div className="pt-5 border-t border-slate-100 flex items-center justify-between gap-3">
           <button
-            type="submit"
-            className="inline-flex items-center gap-2 px-6 py-3 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            type="button"
+            disabled={step === 1}
+            onClick={() => setStep((s) => Math.max(1, s - 1))}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg disabled:opacity-40 disabled:pointer-events-none transition-colors"
           >
-            Start session
-            <ArrowRight className="w-4 h-4" />
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back
           </button>
+
+          {step < STEPS.length ? (
+            <button
+              type="button"
+              onClick={() => setStep((s) => Math.min(STEPS.length, s + 1))}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+            >
+              Next: {STEPS[step].title}
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleLaunch}
+              className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors"
+            >
+              Start Practice
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          )}
         </div>
-      </form>
+      </div>
     </div>
   );
 }
