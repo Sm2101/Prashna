@@ -144,20 +144,120 @@ function formatLogError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function mapGeminiError(err: unknown): { status: number; message: string } {
+let heliumCooldownUntil = 0;
+const HELIUM_COOLDOWN_DEFAULT_MS = 15 * 60 * 1000;
+const HELIUM_COOLDOWN_MAX_MS = 60 * 60 * 1000;
+
+function isRateLimitError(err: unknown): boolean {
   const errObj = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
   const httpStatus = typeof errObj?.status === 'number' ? errObj.status : 0;
   const raw = err instanceof Error ? err.message : String(err);
   const bodyStr = typeof errObj?.body === 'string' ? errObj.body : '';
   const combined = `${raw} ${bodyStr}`;
+  return (
+    httpStatus === 429 ||
+    combined.includes('429') ||
+    combined.includes('RESOURCE_EXHAUSTED') ||
+    combined.includes('Rate limit exceeded')
+  );
+}
+
+function parseRetryDelayMs(err: unknown): number | null {
+  const raw = formatLogError(err);
+  const match = raw.match(/retry in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i);
+  if (!match) return null;
+  const hours = Number(match[1] || 0);
+  const minutes = Number(match[2] || 0);
+  const seconds = Number(match[3] || 0);
+  const totalMs = (hours * 3600 + minutes * 60 + seconds) * 1000;
+  return totalMs > 0 ? totalMs : null;
+}
+
+function extractRetryHint(err: unknown): string | null {
+  const raw = formatLogError(err);
+  const match = raw.match(/retry in\s+([0-9]+(?:\.[0-9]+)?[hms](?:\s*[0-9]+(?:\.[0-9]+)?[ms])*)/i);
+  return match ? match[1].trim() : null;
+}
+
+function isHeliumAvailable(): boolean {
+  return Date.now() >= heliumCooldownUntil;
+}
+
+function markHeliumRateLimited(err: unknown) {
+  const retryMs = parseRetryDelayMs(err) ?? HELIUM_COOLDOWN_DEFAULT_MS;
+  const boundedMs = Math.min(Math.max(retryMs, 60_000), HELIUM_COOLDOWN_MAX_MS);
+  heliumCooldownUntil = Math.max(heliumCooldownUntil, Date.now() + boundedMs);
+}
+
+type ModelInteractionParams = Extract<
+  Parameters<GoogleGenAI['interactions']['create']>[0],
+  { model: string }
+> & { stream?: false };
+
+type NonStreamInteractionResult = Exclude<
+  Awaited<ReturnType<GoogleGenAI['interactions']['create']>>,
+  AsyncIterable<unknown>
+>;
+
+function withFallbackModel(params: ModelInteractionParams): ModelInteractionParams {
+  const nextGenConfig =
+    params.generation_config && 'thinking_level' in params.generation_config
+      ? { ...params.generation_config, thinking_level: 'minimal' as const }
+      : params.generation_config;
+  return {
+    ...params,
+    model: FAST_MODEL_NAME,
+    stream: false,
+    ...(nextGenConfig ? { generation_config: nextGenConfig } : {}),
+  };
+}
+
+async function createInteractionWithFallback(
+  ai: GoogleGenAI,
+  params: ModelInteractionParams
+): Promise<NonStreamInteractionResult> {
+  const wantsHelium = params.model === MODEL_NAME;
+  if (wantsHelium && !isHeliumAvailable()) {
+    return (await ai.interactions.create(
+      withFallbackModel(params)
+    )) as NonStreamInteractionResult;
+  }
+
+  try {
+    return (await ai.interactions.create({
+      ...params,
+      stream: false,
+    })) as NonStreamInteractionResult;
+  } catch (err) {
+    if (wantsHelium && isRateLimitError(err)) {
+      markHeliumRateLimited(err);
+      console.warn(
+        `Model ${MODEL_NAME} rate-limited; falling back to ${FAST_MODEL_NAME}:`,
+        formatLogError(err)
+      );
+      return (await ai.interactions.create(
+        withFallbackModel(params)
+      )) as NonStreamInteractionResult;
+    }
+    throw err;
+  }
+}
+
+function mapGeminiError(err: unknown): { status: number; message: string } {
+  const errObj = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+  const httpStatus = typeof errObj?.status === 'number' ? errObj.status : 0;
+  const raw = err instanceof Error ? err.message : String(err);
 
   if (raw.includes('GEMINI_API_KEY')) {
     return { status: 500, message: raw };
   }
-  if (httpStatus === 429 || combined.includes('429') || combined.includes('RESOURCE_EXHAUSTED')) {
+  if (isRateLimitError(err)) {
+    const retryHint = extractRetryHint(err);
     return {
       status: 429,
-      message: 'The question generator is temporarily rate-limited. Please retry in a few seconds.',
+      message: retryHint
+        ? `Free Tier daily quota reached (retry in ${retryHint}). Upgrading to a billing-enabled API key in Settings > Secrets lifts this limit.`
+        : 'Free Tier quota reached for question generation right now. Please retry shortly, or select a billing-enabled API key in Settings > Secrets to lift the limit.',
     };
   }
   if (isAuthOrKeyError(err)) {
@@ -388,7 +488,7 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
     let groundingNotes = '';
     let citations: ExtractedCitation[] = [];
 
-    if ((params.sourceMix === 'pyq' || params.sourceMix === 'all') && !params.fastStart) {
+    if ((params.sourceMix === 'pyq' || params.sourceMix === 'all') && !params.fastStart && isHeliumAvailable()) {
       try {
         const searchSubject = params.subject || params.focusTopics[0]?.subject || '';
         const searchChapter = params.chapter || params.focusTopics[0]?.chapter || '';
@@ -416,6 +516,9 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
       } catch (searchErr) {
         if (isAuthOrKeyError(searchErr)) {
           throw searchErr;
+        }
+        if (isRateLimitError(searchErr)) {
+          markHeliumRateLimited(searchErr);
         }
         console.warn('PYQ grounding pass skipped:', formatLogError(searchErr));
       }
@@ -487,7 +590,7 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
       .filter(Boolean)
       .join('\n\n');
 
-    const interaction = await ai.interactions.create({
+    const interaction = await createInteractionWithFallback(ai, {
       model: params.fastStart ? FAST_MODEL_NAME : MODEL_NAME,
       input: userPrompt,
       system_instruction: systemInstruction,
@@ -603,7 +706,7 @@ app.post('/api/pyq/search', async (req: Request, res: Response) => {
       .filter(Boolean)
       .join(' ');
 
-    const interaction = await ai.interactions.create({
+    const interaction = await createInteractionWithFallback(ai, {
       model: MODEL_NAME,
       input: searchPrompt,
       tools: [{ type: 'google_search' }],
@@ -617,7 +720,7 @@ app.post('/api/pyq/search', async (req: Request, res: Response) => {
     let suggestedChapters: Array<{ subject: string; chapter: string; topic: string; reason: string }> = [];
     if (summary) {
       try {
-        const suggestInteraction = await ai.interactions.create({
+        const suggestInteraction = await createInteractionWithFallback(ai, {
           model: MODEL_NAME,
           input: `Based on this ${examLabel} PYQ search summary, extract 4 concrete high-yield chapters/topics a student should drill next:\n\n${summary.slice(0, 2000)}`,
           generation_config: { thinking_level: 'minimal' },
@@ -695,7 +798,7 @@ app.post('/api/questions/explain', async (req: Request, res: Response) => {
       .filter(Boolean)
       .join('\n');
 
-    const interaction = await ai.interactions.create({
+    const interaction = await createInteractionWithFallback(ai, {
       model: MODEL_NAME,
       input: promptText,
       system_instruction: 'You are a calm, clear Indian exam mentor helping a student master JEE, NEET, CBSE, and CUET concepts.',
@@ -815,7 +918,7 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
     if (cachedGround && Date.now() - cachedGround.createdAt < CBT_CACHE_TTL_MS) {
       groundingNotes = cachedGround.notes;
       citations = cachedGround.citations;
-    } else {
+    } else if (isHeliumAvailable()) {
       try {
         const searchPrompt = [
           `Search official previous year question paper records and memory-based solved papers for ${examLabel} ${params.year} (${params.shiftLabel})`,
@@ -836,6 +939,7 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
         cbtGroundingCache.set(groundKey, { createdAt: Date.now(), notes: groundingNotes, citations });
       } catch (searchErr) {
         if (isAuthOrKeyError(searchErr)) throw searchErr;
+        if (isRateLimitError(searchErr)) markHeliumRateLimited(searchErr);
         console.warn('CBT grounding skipped:', formatLogError(searchErr));
       }
     }
@@ -970,8 +1074,8 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
         .filter(Boolean)
         .join('\n\n');
 
-      // Use full MODEL_NAME with thinking_level='low' for genuine exam-grade accuracy & geometry
-      const interaction = await ai.interactions.create({
+      // Use MODEL_NAME when available with thinking_level='low', falling back to FAST_MODEL_NAME on 429
+      const interaction = await createInteractionWithFallback(ai, {
         model: MODEL_NAME,
         input: userPrompt,
         system_instruction: systemInstruction,
@@ -1016,11 +1120,13 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
       }
     };
 
+    let lastChunkError: unknown = null;
     for (let i = 0; i < chunks.length; i += 2) {
       const slice = chunks.slice(i, i + 2);
       const settled = await Promise.allSettled(
         slice.map((ch, offset) => generateChunk(ch, i + offset))
       );
+      let hitHardRateLimit = false;
       settled.forEach((result, offset) => {
         if (result.status === 'fulfilled') {
           addUnique(result.value, slice[offset].questionType);
@@ -1028,9 +1134,16 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
           if (isAuthOrKeyError(result.reason)) {
             throw result.reason;
           }
+          lastChunkError = result.reason;
+          if (isRateLimitError(result.reason)) {
+            hitHardRateLimit = true;
+          }
           console.warn('CBT chunk failed:', formatLogError(result.reason));
         }
       });
+      if (hitHardRateLimit && mcqs.length === 0 && nums.length === 0) {
+        break;
+      }
     }
 
     // Order strictly: Section A (MCQs) first, Section B (Numerical/Integer) last
@@ -1041,6 +1154,9 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
 
     // If a chunk fell short, use whatever extra unique items were returned to avoid empty slots
     if (orderedQuestions.length === 0) {
+      if (lastChunkError) {
+        throw lastChunkError;
+      }
       res.status(502).json({ error: 'Could not prepare questions for this section. Please retry.' });
       return;
     }
