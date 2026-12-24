@@ -132,6 +132,8 @@ service cloud.firestore {
           && data.targetExamDates.size() <= 6
           && data.targetExamDates.keys().hasOnly(['jee_main', 'jee_advanced', 'neet_ug', 'cbse_12', 'cbse_10', 'cuet_ug'])
         ))
+        && (!('username' in data) || (data.username is string && data.username.matches('^[a-z0-9_]{3,24}$')))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 160))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -429,6 +431,138 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 24 && u.matches('^[a-z0-9_]{3,24}$');
+    }
+
+    function isValidAvatar(url) {
+      return url is string
+        && url.size() <= 140000
+        && (url.size() == 0 || url.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && isValidUsername(data.username)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.displayNameLower is string && data.displayNameLower.size() >= 1 && data.displayNameLower.size() <= 100
+        && data.studentClass in ['class_10', 'class_11', 'class_12', 'dropper']
+        && isValidExam(data.activeExam)
+        && data.targetExams is list && data.targetExams.size() >= 1 && data.targetExams.size() <= 6
+        && data.targetExams.hasOnly(['jee_main', 'jee_advanced', 'neet_ug', 'cbse_12', 'cbse_10', 'cuet_ug'])
+        && data.dailyGoal is number && data.dailyGoal >= 5 && data.dailyGoal <= 200
+        && data.currentStreak is number && data.currentStreak >= 0 && data.currentStreak <= 10000
+        && (!('avatarDataUrl' in data) || isValidAvatar(data.avatarDataUrl))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 160))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendRequest(data, requestId) {
+      return data.requestId is string
+        && data.requestId == requestId
+        && isValidId(data.requestId)
+        && isValidId(data.fromUid)
+        && isValidId(data.toUid)
+        && data.fromUid != data.toUid
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 100
+        && isValidUsername(data.fromUsername)
+        && isValidExam(data.fromExam)
+        && (!('fromAvatar' in data) || isValidAvatar(data.fromAvatar))
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 100
+        && isValidUsername(data.toUsername)
+        && isValidExam(data.toExam)
+        && (!('toAvatar' in data) || isValidAvatar(data.toAvatar))
+        && data.status in ['pending', 'accepted', 'declined']
+        && data.participants is list
+        && data.participants.size() == 2
+        && data.fromUid in data.participants
+        && data.toUid in data.participants
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data, convId) {
+      return data.convId is string
+        && data.convId == convId
+        && isValidId(data.convId)
+        && isValidId(data.userAUid)
+        && isValidId(data.userBUid)
+        && data.userAUid != data.userBUid
+        && data.participants is list
+        && data.participants.size() == 2
+        && data.userAUid in data.participants
+        && data.userBUid in data.participants
+        && data.userAName is string && data.userAName.size() >= 1 && data.userAName.size() <= 100
+        && isValidUsername(data.userAUsername)
+        && isValidExam(data.userAExam)
+        && (!('userAAvatar' in data) || isValidAvatar(data.userAAvatar))
+        && data.userBName is string && data.userBName.size() >= 1 && data.userBName.size() <= 100
+        && isValidUsername(data.userBUsername)
+        && isValidExam(data.userBExam)
+        && (!('userBAvatar' in data) || isValidAvatar(data.userBAvatar))
+        && data.lastMessageText is string && data.lastMessageText.size() <= 400
+        && data.lastMessageAt is timestamp
+        && data.lastSenderUid is string && data.lastSenderUid.size() <= 128
+        && data.unreadForUid is string && data.unreadForUid.size() <= 128
+        && (!('sharedTargetExam' in data) || data.sharedTargetExam == '' || isValidExam(data.sharedTargetExam))
+        && (!('sharedTargetLabel' in data) || (data.sharedTargetLabel is string && data.sharedTargetLabel.size() <= 120))
+        && (!('sharedTargetDate' in data) || (data.sharedTargetDate is string && (data.sharedTargetDate == '' || data.sharedTargetDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
+        && (!('sharedTargetDailyGoal' in data) || (data.sharedTargetDailyGoal is number && data.sharedTargetDailyGoal >= 0 && data.sharedTargetDailyGoal <= 200))
+        && (!('sharedTargetUpdatedBy' in data) || (data.sharedTargetUpdatedBy is string && data.sharedTargetUpdatedBy.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, convId) {
+      return data.messageId is string && isValidId(data.messageId)
+        && data.convId is string && data.convId == convId && isValidId(data.convId)
+        && data.senderUid is string && isValidId(data.senderUid)
+        && data.kind in ['text', 'challenge', 'target_update']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1200
+        && (!('challengeId' in data) || (data.challengeId is string && data.challengeId.size() <= 128))
+        && (!('metaExam' in data) || isValidExam(data.metaExam))
+        && (!('metaSubject' in data) || (data.metaSubject is string && data.metaSubject.size() <= 80))
+        && (!('metaLabel' in data) || (data.metaLabel is string && data.metaLabel.size() <= 120))
+        && (!('metaDate' in data) || (data.metaDate is string && (data.metaDate == '' || data.metaDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
+        && (!('metaDailyGoal' in data) || (data.metaDailyGoal is number && data.metaDailyGoal >= 0 && data.metaDailyGoal <= 200))
+        && (!('metaCount' in data) || (data.metaCount is number && data.metaCount >= 1 && data.metaCount <= 50))
+        && (!('metaDifficulty' in data) || isValidDifficulty(data.metaDifficulty))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStudyChallenge(data, challengeId) {
+      return data.challengeId is string
+        && data.challengeId == challengeId
+        && isValidId(data.challengeId)
+        && data.convId is string && isValidId(data.convId)
+        && isValidId(data.creatorUid)
+        && isValidId(data.opponentUid)
+        && data.creatorUid != data.opponentUid
+        && data.participants is list
+        && data.participants.size() == 2
+        && data.creatorUid in data.participants
+        && data.opponentUid in data.participants
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 100
+        && isValidUsername(data.creatorUsername)
+        && data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 100
+        && isValidUsername(data.opponentUsername)
+        && isValidExam(data.exam)
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80
+        && isValidDifficulty(data.difficulty)
+        && data.questionCount is number && data.questionCount >= 5 && data.questionCount <= 25
+        && data.status in ['pending', 'active', 'completed', 'declined']
+        && data.creatorScore is number && data.creatorScore >= -200 && data.creatorScore <= 400
+        && data.creatorCorrect is number && data.creatorCorrect >= 0 && data.creatorCorrect <= 25
+        && data.creatorDone is bool
+        && data.opponentScore is number && data.opponentScore >= -200 && data.opponentScore <= 400
+        && data.opponentCorrect is number && data.opponentCorrect >= 0 && data.opponentCorrect <= 25
+        && data.opponentDone is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---- Student Profile (PII isolated to owner) ----
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -461,7 +595,8 @@ service cloud.firestore {
         && (
           incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'targetExams', 'activeExam', 'studentClass',
-            'dailyGoal', 'onboardingComplete', 'avatarDataUrl', 'targetExamDates', 'updatedAt'
+            'dailyGoal', 'onboardingComplete', 'avatarDataUrl', 'targetExamDates',
+            'username', 'bio', 'updatedAt'
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'currentStreak', 'longestStreak', 'totalAttempted',
@@ -469,6 +604,9 @@ service cloud.firestore {
           ]) ||
           incoming().diff(existing()).affectedKeys().hasOnly([
             'activeExam', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'username', 'bio', 'updatedAt'
           ])
         );
 
@@ -939,6 +1077,272 @@ service cloud.firestore {
           allow delete: if isValidId(paperId) && isValidId(sectionId) && isValidId(chunkId) && isAdmin();
         }
       }
+    }
+
+    // ---- Atomic Unique Usernames ----
+    match /usernames/{username} {
+      allow get: if isSignedIn() && isValidUsername(username);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidUsername(username)
+        && incoming().username == username
+        && incoming().uid == request.auth.uid
+        && incoming().keys().hasAll(['username', 'uid', 'createdAt'])
+        && incoming().keys().hasOnly(['username', 'uid', 'createdAt'])
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerified()
+        && isValidUsername(username)
+        && existing().uid == request.auth.uid;
+    }
+
+    // ---- Public Student Discovery Profiles (no email PII) ----
+    match /publicProfiles/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn();
+
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().keys().hasAll([
+          'uid', 'username', 'displayName', 'displayNameLower',
+          'studentClass', 'activeExam', 'targetExams', 'dailyGoal',
+          'currentStreak', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'uid', 'username', 'displayName', 'displayNameLower',
+          'studentClass', 'activeExam', 'targetExams', 'dailyGoal',
+          'currentStreak', 'avatarDataUrl', 'bio', 'updatedAt'
+        ])
+        && getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == userId
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          incoming().username == existing().username
+          || getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == userId
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'username', 'displayName', 'displayNameLower', 'studentClass',
+          'activeExam', 'targetExams', 'dailyGoal', 'currentStreak',
+          'avatarDataUrl', 'bio', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+    }
+
+    // ---- Friend Requests & Accepted Friendships ----
+    match /friendRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && request.auth.uid in existing().participants;
+      allow list: if isSignedIn() && request.auth.uid in existing().participants;
+
+      allow create: if isValidId(requestId)
+        && isVerified()
+        && isValidFriendRequest(incoming(), requestId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().toUid != request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().keys().hasAll([
+          'requestId', 'fromUid', 'toUid', 'fromName', 'fromUsername', 'fromExam',
+          'toName', 'toUsername', 'toExam', 'status', 'participants',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'requestId', 'fromUid', 'toUid', 'fromName', 'fromUsername', 'fromAvatar', 'fromExam',
+          'toName', 'toUsername', 'toAvatar', 'toExam', 'status', 'participants',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId)
+        && isVerified()
+        && isValidFriendRequest(incoming(), requestId)
+        && existing().status == 'pending'
+        && existing().toUid == request.auth.uid
+        && incoming().status in ['accepted', 'declined']
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().participants == existing().participants
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isValidId(requestId)
+        && isVerified()
+        && request.auth.uid in existing().participants;
+    }
+
+    // ---- 1:1 Direct Conversations & Shared Targets ----
+    match /conversations/{convId} {
+      allow get: if isValidId(convId) && isSignedIn() && request.auth.uid in existing().participants;
+      allow list: if isSignedIn() && request.auth.uid in existing().participants;
+
+      allow create: if isValidId(convId)
+        && isVerified()
+        && isValidConversation(incoming(), convId)
+        && request.auth.uid in incoming().participants
+        && incoming().keys().hasAll([
+          'convId', 'participants',
+          'userAUid', 'userAName', 'userAUsername', 'userAExam',
+          'userBUid', 'userBName', 'userBUsername', 'userBExam',
+          'lastMessageText', 'lastMessageAt', 'lastSenderUid', 'unreadForUid',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'convId', 'participants',
+          'userAUid', 'userAName', 'userAUsername', 'userAAvatar', 'userAExam',
+          'userBUid', 'userBName', 'userBUsername', 'userBAvatar', 'userBExam',
+          'lastMessageText', 'lastMessageAt', 'lastSenderUid', 'unreadForUid',
+          'sharedTargetExam', 'sharedTargetLabel', 'sharedTargetDate',
+          'sharedTargetDailyGoal', 'sharedTargetUpdatedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(convId)
+        && isVerified()
+        && isValidConversation(incoming(), convId)
+        && request.auth.uid in existing().participants
+        && incoming().participants == existing().participants
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'lastMessageText', 'lastMessageAt', 'lastSenderUid', 'unreadForUid', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'unreadForUid', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'sharedTargetExam', 'sharedTargetLabel', 'sharedTargetDate',
+            'sharedTargetDailyGoal', 'sharedTargetUpdatedBy',
+            'lastMessageText', 'lastMessageAt', 'lastSenderUid', 'unreadForUid', 'updatedAt'
+          ])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'userAName', 'userAUsername', 'userAAvatar', 'userAExam',
+            'userBName', 'userBUsername', 'userBAvatar', 'userBExam', 'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isValidId(convId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants;
+
+        allow list: if isValidId(convId)
+          && isSignedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants;
+
+        allow create: if isValidId(convId)
+          && isValidId(messageId)
+          && isVerified()
+          && isValidChatMessage(incoming(), convId)
+          && incoming().messageId == messageId
+          && incoming().senderUid == request.auth.uid
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants
+          && incoming().keys().hasAll(['messageId', 'convId', 'senderUid', 'kind', 'text', 'createdAt'])
+          && incoming().keys().hasOnly([
+            'messageId', 'convId', 'senderUid', 'kind', 'text',
+            'challengeId', 'metaExam', 'metaSubject', 'metaLabel',
+            'metaDate', 'metaDailyGoal', 'metaCount', 'metaDifficulty', 'createdAt'
+          ])
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isValidId(convId)
+          && isValidId(messageId)
+          && isVerified()
+          && existing().senderUid == request.auth.uid;
+      }
+    }
+
+    // ---- 1v1 Study Challenges ----
+    match /studyChallenges/{challengeId} {
+      allow get: if isValidId(challengeId) && isSignedIn() && request.auth.uid in existing().participants;
+      allow list: if isSignedIn() && request.auth.uid in existing().participants;
+
+      allow create: if isValidId(challengeId)
+        && isVerified()
+        && isValidStudyChallenge(incoming(), challengeId)
+        && incoming().creatorUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().creatorDone == false
+        && incoming().opponentDone == false
+        && incoming().keys().hasAll([
+          'challengeId', 'convId', 'participants',
+          'creatorUid', 'creatorName', 'creatorUsername',
+          'opponentUid', 'opponentName', 'opponentUsername',
+          'exam', 'subject', 'difficulty', 'questionCount', 'status',
+          'creatorScore', 'creatorCorrect', 'creatorDone',
+          'opponentScore', 'opponentCorrect', 'opponentDone',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'challengeId', 'convId', 'participants',
+          'creatorUid', 'creatorName', 'creatorUsername',
+          'opponentUid', 'opponentName', 'opponentUsername',
+          'exam', 'subject', 'difficulty', 'questionCount', 'status',
+          'creatorScore', 'creatorCorrect', 'creatorDone',
+          'opponentScore', 'opponentCorrect', 'opponentDone',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(challengeId)
+        && isVerified()
+        && isValidStudyChallenge(incoming(), challengeId)
+        && request.auth.uid in existing().participants
+        && existing().status != 'completed'
+        && existing().status != 'declined'
+        && incoming().participants == existing().participants
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().opponentUid == existing().opponentUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().status == 'pending'
+            && existing().opponentUid == request.auth.uid
+            && incoming().status in ['active', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            existing().creatorUid == request.auth.uid
+            && existing().creatorDone == false
+            && incoming().creatorDone == true
+            && incoming().status in ['pending', 'active', 'completed']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'creatorScore', 'creatorCorrect', 'creatorDone', 'status', 'updatedAt'
+            ])
+          )
+          || (
+            existing().opponentUid == request.auth.uid
+            && existing().opponentDone == false
+            && incoming().opponentDone == true
+            && incoming().status in ['active', 'completed']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'opponentScore', 'opponentCorrect', 'opponentDone', 'status', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(challengeId)
+        && isVerified()
+        && existing().creatorUid == request.auth.uid;
     }
   }
 }

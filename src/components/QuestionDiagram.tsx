@@ -98,6 +98,84 @@ const TAG_CANONICAL_CASE: Record<string, string> = {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+const GREEK_SVG_MAP: Record<string, string> = {
+  alpha: 'α',
+  beta: 'β',
+  gamma: 'γ',
+  delta: 'δ',
+  Delta: 'Δ',
+  epsilon: 'ε',
+  varepsilon: 'ε',
+  theta: 'θ',
+  lambda: 'λ',
+  mu: 'μ',
+  nu: 'ν',
+  pi: 'π',
+  rho: 'ρ',
+  sigma: 'σ',
+  Sigma: 'Σ',
+  tau: 'τ',
+  phi: 'φ',
+  omega: 'ω',
+  Omega: 'Ω',
+};
+
+const SUB_SVG_MAP: Record<string, string> = {
+  '0': '₀',
+  '1': '₁',
+  '2': '₂',
+  '3': '₃',
+  '4': '₄',
+  '5': '₅',
+  '6': '₆',
+  '7': '₇',
+  '8': '₈',
+  '9': '₉',
+  '+': '₊',
+  '-': '₋',
+};
+
+const SUP_SVG_MAP: Record<string, string> = {
+  '0': '⁰',
+  '1': '¹',
+  '2': '²',
+  '3': '³',
+  '4': '⁴',
+  '5': '⁵',
+  '6': '⁶',
+  '7': '⁷',
+  '8': '⁸',
+  '9': '⁹',
+  '+': '⁺',
+  '-': '⁻',
+};
+
+function cleanSvgText(raw: string): string {
+  if (!raw || (!raw.includes('$') && !raw.includes('\\') && !raw.includes('_') && !raw.includes('^'))) {
+    return raw;
+  }
+  let s = raw;
+  s = s.replace(/\$\$/g, '').replace(/\$/g, '');
+  s = s.replace(/\\\(|\\\)/g, '').replace(/\\\[|\\\]/g, '');
+  s = s.replace(/\\(?:text|mathrm|mathbf|mathit|operatorname|unit|mbox)\s*\{([^{}]*)\}/g, '$1');
+  s = s.replace(/\\(?:d|t)?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '($1)/($2)');
+  s = s.replace(/\\sqrt\s*\{([^{}]*)\}/g, '√($1)');
+  s = s.replace(/\^\s*\{?\s*\\circ\s*\}?/g, '°').replace(/\\circ\b/g, '°');
+  s = s.replace(/\\times\b/g, '×').replace(/\\cdot\b/g, '·').replace(/\\pm\b/g, '±');
+  s = s.replace(/\\approx\b/g, '≈').replace(/\\neq\b/g, '≠');
+  s = s.replace(/\\leq?\b/g, '≤').replace(/\\geq?\b/g, '≥').replace(/\\infty\b/g, '∞');
+  s = s.replace(/\\rightarrow\b|\\to\b/g, '→').replace(/\\leftarrow\b/g, '←');
+  s = s.replace(/\\parallel\b/g, '∥').replace(/\\perp\b/g, '⊥').replace(/\\angle\b/g, '∠');
+  s = s.replace(/\\,|\\;|\\quad/g, ' ').replace(/\\left|\\right/g, '');
+  s = s.replace(/\\([A-Za-z]+)/g, (_m, cmd: string) => GREEK_SVG_MAP[cmd] ?? cmd);
+  s = s.replace(/_\{([0-9+-]+)\}/g, (_m, d: string) => d.split('').map((c) => SUB_SVG_MAP[c] ?? c).join(''));
+  s = s.replace(/_([0-9])/g, (_m, d: string) => SUB_SVG_MAP[d] ?? d);
+  s = s.replace(/\^\{([0-9+-]+)\}/g, (_m, d: string) => d.split('').map((c) => SUP_SVG_MAP[c] ?? c).join(''));
+  s = s.replace(/\^([0-9])/g, (_m, d: string) => SUP_SVG_MAP[d] ?? d);
+  s = s.replace(/[{}]/g, '');
+  return s.replace(/\s{2,}/g, ' ');
+}
+
 function isSafeAttrValue(name: string, value: string): boolean {
   const lower = value.toLowerCase().trim();
   if (!lower) return true;
@@ -130,7 +208,7 @@ function buildSafeSvgNode(source: Element): SVGElement | null {
   for (const child of Array.from(source.childNodes)) {
     if (child.nodeType === Node.TEXT_NODE) {
       if (tagLower === 'text' || tagLower === 'tspan') {
-        node.appendChild(document.createTextNode(child.textContent ?? ''));
+        node.appendChild(document.createTextNode(cleanSvgText(child.textContent ?? '')));
       }
     } else if (child.nodeType === Node.ELEMENT_NODE) {
       const safeChild = buildSafeSvgNode(child as Element);
@@ -139,6 +217,66 @@ function buildSafeSvgNode(source: Element): SVGElement | null {
   }
 
   return node;
+}
+
+function tightenSparseViewBox(safeSvg: SVGSVGElement) {
+  try {
+    // Measure content excluding full-bleed white background rects
+    const children = Array.from(safeSvg.children).filter((el) => {
+      const tag = el.localName.toLowerCase();
+      if (tag === 'defs' || tag === 'title' || tag === 'desc') return false;
+      if (tag === 'rect') {
+        const fill = (el.getAttribute('fill') || '').toLowerCase();
+        const isWhiteBg = fill === '#fff' || fill === '#ffffff' || fill === 'white';
+        const w = parseFloat(el.getAttribute('width') || '0');
+        const h = parseFloat(el.getAttribute('height') || '0');
+        if (isWhiteBg && w >= 280 && h >= 160) return false;
+      }
+      return true;
+    });
+    if (children.length === 0) return;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    for (const el of children) {
+      const g = el as SVGGraphicsElement;
+      if (typeof g.getBBox !== 'function') continue;
+      const bb = g.getBBox();
+      if (!Number.isFinite(bb.width) || !Number.isFinite(bb.height) || (bb.width === 0 && bb.height === 0)) {
+        continue;
+      }
+      minX = Math.min(minX, bb.x);
+      minY = Math.min(minY, bb.y);
+      maxX = Math.max(maxX, bb.x + bb.width);
+      maxY = Math.max(maxY, bb.y + bb.height);
+    }
+
+    if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return;
+
+    const vb = (safeSvg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    if (vb.length !== 4 || !vb.every(Number.isFinite)) return;
+    const vbArea = Math.max(1, vb[2] * vb[3]);
+    const contentW = maxX - minX;
+    const contentH = maxY - minY;
+    const fillRatio = (contentW * contentH) / vbArea;
+
+    // Only auto-crop if figure uses less than 68% of the canvas (removes ugly empty margins)
+    if (fillRatio < 0.68 && contentW > 20 && contentH > 20) {
+      const pad = 16;
+      const nx = Math.max(vb[0], minX - pad);
+      const ny = Math.max(vb[1], minY - pad);
+      const nw = Math.min(vb[2] - (nx - vb[0]), contentW + pad * 2);
+      const nh = Math.min(vb[3] - (ny - vb[1]), contentH + pad * 2);
+      if (nw > 40 && nh > 40) {
+        safeSvg.setAttribute('viewBox', `${nx.toFixed(1)} ${ny.toFixed(1)} ${nw.toFixed(1)} ${nh.toFixed(1)}`);
+      }
+    }
+  } catch {
+    // getBBox may throw if element is hidden; ignore silently
+  }
 }
 
 function renderSanitizedSvgInto(container: HTMLElement | null, rawSvg: string): boolean {
@@ -153,14 +291,14 @@ function renderSanitizedSvgInto(container: HTMLElement | null, rawSvg: string): 
     const root = doc.documentElement;
     if (!root || root.localName.toLowerCase() !== 'svg') return false;
 
-    const safeSvg = buildSafeSvgNode(root);
+    const safeSvg = buildSafeSvgNode(root) as SVGSVGElement | null;
     if (!safeSvg) return false;
 
     if (!safeSvg.getAttribute('viewBox')) {
-      const w = safeSvg.getAttribute('width') || '380';
-      const h = safeSvg.getAttribute('height') || '240';
-      const numW = parseFloat(w) || 380;
-      const numH = parseFloat(h) || 240;
+      const w = safeSvg.getAttribute('width') || '420';
+      const h = safeSvg.getAttribute('height') || '250';
+      const numW = parseFloat(w) || 420;
+      const numH = parseFloat(h) || 250;
       safeSvg.setAttribute('viewBox', `0 0 ${numW} ${numH}`);
     }
     safeSvg.setAttribute('xmlns', SVG_NS);
@@ -173,6 +311,7 @@ function renderSanitizedSvgInto(container: HTMLElement | null, rawSvg: string): 
     safeSvg.style.maxHeight = '320px';
 
     container.appendChild(safeSvg);
+    tightenSparseViewBox(safeSvg);
     return true;
   } catch {
     return false;
@@ -212,8 +351,8 @@ export function QuestionDiagram({ diagram, compact = false }: QuestionDiagramPro
   return (
     <>
       <figure
-        className={`relative rounded-xl border border-slate-300 bg-white overflow-hidden shadow-xs ${
-          compact ? 'max-w-sm p-2.5' : 'max-w-lg p-3.5 sm:p-4'
+        className={`relative rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm ${
+          compact ? 'max-w-sm p-2.5' : 'max-w-xl p-3 sm:p-4'
         }`}
         style={{ backgroundColor: '#ffffff', color: '#0f172a' }}
       >

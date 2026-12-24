@@ -19,7 +19,7 @@ import {
 import { AnalyticsView } from './components/AnalyticsView';
 import { AppFooter } from './components/AppFooter';
 import { CbtSimulatorView } from './components/CbtSimulatorView';
-import { CommunityView } from './components/CommunityView';
+import { CommunitySpaceView } from './components/CommunitySpaceView';
 import { DashboardView } from './components/DashboardView';
 import { HelpView } from './components/HelpView';
 import { LandingView } from './components/LandingView';
@@ -44,6 +44,7 @@ import {
 } from './lib/db';
 import { auth, googleProvider } from './lib/firebase';
 import { syncLeaderboardEntry } from './lib/leaderboardDb';
+import { ensureSocialIdentity } from './lib/socialDb';
 import type {
   BookmarkEntry,
   CommunityDraft,
@@ -146,6 +147,17 @@ export default function App() {
       try {
         const ensured = await ensureUserProfile(nextUser);
         setProfile(ensured);
+        void ensureSocialIdentity(ensured)
+          .then((res) => {
+            setProfile((prev) =>
+              prev && prev.uid === ensured.uid
+                ? { ...prev, username: res.username, bio: res.bio }
+                : prev
+            );
+          })
+          .catch(() => {
+            // Non-blocking; Community Space retries if needed
+          });
         await loadWorkspaceData(nextUser.uid);
       } catch (err) {
         setDataError(
@@ -212,11 +224,12 @@ export default function App() {
   };
 
   const handleExitSession = async (refreshData: boolean) => {
+    const wasChallenge = Boolean(activeSessionConfig?.challengeId);
     setActiveSessionConfig(null);
     if (refreshData && user) {
       await loadWorkspaceData(user.uid);
     }
-    setActiveTab('overview');
+    setActiveTab(wasChallenge ? 'community' : 'overview');
   };
 
   const handleLaunchCbt = (config: CbtLaunchConfig) => {
@@ -281,6 +294,27 @@ export default function App() {
         onExit={(refresh) => void handleExitCbt(refresh)}
         onProfileUpdated={(next) => setProfile(next)}
       />
+    );
+  }
+
+  // Dedicated full-viewport Community Social Space (separate from study sidebar)
+  if (!activeSessionConfig && activeTab === 'community') {
+    return (
+      <>
+        <CommunitySpaceView
+          profile={profile}
+          initialDraft={communityDraft}
+          onDraftConsumed={() => setCommunityDraft(null)}
+          onExitSpace={() => setActiveTab('overview')}
+          onProfileUpdated={(next) => setProfile(next)}
+          onLaunchChallengePractice={handleStartSession}
+          theme={theme}
+          currentSpec={currentSpec}
+          setTheme={setTheme}
+          themes={themes}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
@@ -633,12 +667,6 @@ export default function App() {
               activeExam={profile.activeExam}
               onChangeExam={(exam) => void handleChangeExam(exam)}
               onLaunchCbt={handleLaunchCbt}
-            />
-          ) : activeTab === 'community' ? (
-            <CommunityView
-              profile={profile}
-              initialDraft={communityDraft}
-              onDraftConsumed={() => setCommunityDraft(null)}
             />
           ) : activeTab === 'leaderboard' ? (
             <LeaderboardView

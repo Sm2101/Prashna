@@ -6,6 +6,12 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
+import {
+  cleanLatexForSvgText,
+  cleanSvgTextNodes,
+  maybeUpgradeDiagramFromPrompt,
+  renderDiagramFromSpec,
+} from './serverDiagrams.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -200,9 +206,15 @@ type NonStreamInteractionResult = Exclude<
 >;
 
 function withFallbackModel(params: ModelInteractionParams): ModelInteractionParams {
+  const requested =
+    params.generation_config && 'thinking_level' in params.generation_config
+      ? params.generation_config.thinking_level
+      : undefined;
+  // Never strip reasoning to 'minimal' for math/physics questions or explanations — keep at least 'low'
+  const fallbackThinking = requested === 'minimal' ? ('minimal' as const) : ('low' as const);
   const nextGenConfig =
     params.generation_config && 'thinking_level' in params.generation_config
-      ? { ...params.generation_config, thinking_level: 'minimal' as const }
+      ? { ...params.generation_config, thinking_level: fallbackThinking }
       : params.generation_config;
   return {
     ...params,
@@ -335,6 +347,151 @@ const ALLOWED_DIAGRAM_KINDS = new Set([
   'biology',
 ]);
 
+const DIAGRAM_TEMPLATES = [
+  'meter_bridge',
+  'wheatstone_bridge',
+  'circuit_loop',
+  'projectile',
+  'inclined_plane',
+  'pulley_system',
+  'ray_optics',
+  'prism_optics',
+  'graph_plot',
+  'alkene_isomer',
+  'benzene_ring',
+  'triangle_geometry',
+] as const;
+
+const diagramSpecSchema = {
+  type: 'object',
+  properties: {
+    template: { type: 'string', enum: [...DIAGRAM_TEMPLATES] },
+    caption: { type: 'string' },
+    leftLabel: { type: 'string' },
+    rightLabel: { type: 'string' },
+    shuntLabel: { type: 'string' },
+    nullPointCm: { type: 'number' },
+    shiftedNullPointCm: { type: 'number' },
+    r1: { type: 'string' },
+    r2: { type: 'string' },
+    r3: { type: 'string' },
+    r4: { type: 'string' },
+    batteryLabel: { type: 'string' },
+    currentLabel: { type: 'string' },
+    components: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          type: {
+            type: 'string',
+            enum: ['resistor', 'capacitor', 'inductor', 'battery', 'switch', 'ammeter', 'voltmeter'],
+          },
+          label: { type: 'string' },
+        },
+        required: ['type'],
+      },
+    },
+    speedLabel: { type: 'string' },
+    angleDeg: { type: 'number' },
+    rangeLabel: { type: 'string' },
+    heightLabel: { type: 'string' },
+    massLabel: { type: 'string' },
+    showFriction: { type: 'boolean' },
+    frictionLabel: { type: 'string' },
+    appliedForceLabel: { type: 'string' },
+    leftMass: { type: 'string' },
+    rightMass: { type: 'string' },
+    showTension: { type: 'boolean' },
+    lensType: {
+      type: 'string',
+      enum: ['convex_lens', 'concave_lens', 'concave_mirror', 'convex_mirror'],
+    },
+    focalLabel: { type: 'string' },
+    objectBeyond2F: { type: 'boolean' },
+    apexAngleLabel: { type: 'string' },
+    incidentAngleLabel: { type: 'string' },
+    emergentAngleLabel: { type: 'string' },
+    deviationLabel: { type: 'string' },
+    xLabel: { type: 'string' },
+    yLabel: { type: 'string' },
+    xMin: { type: 'number' },
+    xMax: { type: 'number' },
+    yMin: { type: 'number' },
+    yMax: { type: 'number' },
+    series: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string' },
+          color: { type: 'string' },
+          dashed: { type: 'boolean' },
+          fillArea: { type: 'boolean' },
+          points: {
+            type: 'array',
+            items: { type: 'array', items: { type: 'number' } },
+          },
+        },
+        required: ['points'],
+      },
+    },
+    annotations: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          x: { type: 'number' },
+          y: { type: 'number' },
+          label: { type: 'string' },
+          dashedToAxes: { type: 'boolean' },
+        },
+        required: ['x', 'y', 'label'],
+      },
+    },
+    gTopLeft: { type: 'string' },
+    gBottomLeft: { type: 'string' },
+    gTopRight: { type: 'string' },
+    gBottomRight: { type: 'string' },
+    isomerLabel: { type: 'string' },
+    substituents: {
+      type: 'object',
+      properties: {
+        '1': { type: 'string' },
+        '2': { type: 'string' },
+        '3': { type: 'string' },
+        '4': { type: 'string' },
+        '5': { type: 'string' },
+        '6': { type: 'string' },
+      },
+    },
+    kekule: { type: 'boolean' },
+    labels: { type: 'array', items: { type: 'string' } },
+    sideLabels: { type: 'array', items: { type: 'string' } },
+    angleLabels: { type: 'array', items: { type: 'string' } },
+    rightAngleAt: { type: 'number' },
+  },
+  required: ['template'],
+};
+
+const DIAGRAM_SPEC_GUIDE = [
+  'DIAGRAMS (STRICT TEXTBOOK QUALITY):',
+  'For ANY standard figure, DO NOT hand-write SVG coordinates! Instead return `diagramSpec` using one of these crisp textbook templates:',
+  '- meter_bridge: { template, caption, leftLabel, rightLabel, shuntLabel?, nullPointCm, shiftedNullPointCm? }',
+  '- wheatstone_bridge: { template, caption, r1, r2, r3, r4, batteryLabel }',
+  '- circuit_loop: { template, caption, components:[{type,label}], batteryLabel, currentLabel? }',
+  '- projectile: { template, caption, speedLabel, angleDeg, rangeLabel, heightLabel }',
+  '- inclined_plane: { template, caption, angleDeg, massLabel, showFriction?, frictionLabel?, appliedForceLabel? }',
+  '- pulley_system: { template, caption, leftMass, rightMass, showTension }',
+  '- ray_optics: { template, caption, lensType, focalLabel, objectBeyond2F }',
+  '- prism_optics: { template, caption, apexAngleLabel, incidentAngleLabel, emergentAngleLabel, deviationLabel }',
+  '- graph_plot: { template, caption, xLabel, yLabel, xMin, xMax, yMin, yMax, series:[{points:[[x,y],...], color?, dashed?, fillArea?}], annotations?:[{x,y,label,dashedToAxes?}] }',
+  '- alkene_isomer: { template, caption, gTopLeft, gBottomLeft, gTopRight, gBottomRight, isomerLabel }',
+  '- benzene_ring: { template, caption, substituents:{"1":"OH",...}, kekule? }',
+  '- triangle_geometry: { template, caption, labels:[A,B,C], sideLabels:[BC,CA,AB], angleLabels:[A,B,C], rightAngleAt? }',
+  'Only use raw `diagram.svg` when a figure genuinely cannot fit any template above. Inside ANY SVG `<text>` or `diagramSpec` label, NEVER put LaTeX delimiters (`$...$`, `\\text{}`, `\\Omega`) — use plain Unicode symbols (`40 cm`, `12 Ω`, `θ`, `CH₃`, `m₁`). NEVER write "as shown in the figure" unless you provide `diagramSpec` or `diagram.svg`.',
+].join(' ');
+
 function sanitizeSvgDiagram(raw: unknown): {
   svg: string;
   caption?: string;
@@ -363,11 +520,23 @@ function sanitizeSvgDiagram(raw: unknown): {
   cleaned = match[0];
 
   if (!/viewBox\s*=/i.test(cleaned)) {
-    cleaned = cleaned.replace(/<svg/i, '<svg viewBox="0 0 380 240"');
+    cleaned = cleaned.replace(/<svg/i, '<svg viewBox="0 0 420 250"');
+  }
+
+  // Convert any raw LaTeX inside SVG <text>/<tspan> into crisp Unicode
+  cleaned = cleanSvgTextNodes(cleaned);
+
+  // Reject ultra-sparse broken freehand SVGs (fewer than 3 drawing primitives)
+  const primitiveMatches = cleaned.match(/<(path|line|circle|ellipse|polygon|polyline)\b/gi) ?? [];
+  const rectMatches = cleaned.match(/<rect\b/gi) ?? [];
+  if (primitiveMatches.length + Math.max(0, rectMatches.length - 1) < 3) {
+    return undefined;
   }
 
   const caption =
-    typeof obj.caption === 'string' ? obj.caption.trim().slice(0, 180) : undefined;
+    typeof obj.caption === 'string' && obj.caption.trim().length > 0
+      ? cleanLatexForSvgText(obj.caption.trim()).slice(0, 180)
+      : undefined;
   const rawKind = typeof obj.kind === 'string' ? obj.kind.trim().toLowerCase() : '';
   const kind = ALLOWED_DIAGRAM_KINDS.has(rawKind)
     ? (rawKind as 'graph' | 'physics' | 'optics' | 'circuit' | 'geometry' | 'chemistry' | 'biology')
@@ -447,7 +616,20 @@ function sanitizeQuestionBatch(
             ? item.difficulty
             : 'exam',
         prompt: String(item.prompt || '').trim().slice(0, 4000),
-        diagram: sanitizeSvgDiagram(item.diagram),
+        diagram: (() => {
+          const promptText = String(item.prompt || '');
+          const rawCaption =
+            item.diagramSpec && typeof item.diagramSpec === 'object'
+              ? String((item.diagramSpec as Record<string, unknown>).caption || '')
+              : item.diagram && typeof item.diagram === 'object'
+              ? String((item.diagram as Record<string, unknown>).caption || '')
+              : '';
+          return (
+            renderDiagramFromSpec(item.diagramSpec) ??
+            maybeUpgradeDiagramFromPrompt(promptText, rawCaption || undefined) ??
+            sanitizeSvgDiagram(item.diagram)
+          );
+        })(),
         options,
         correctAnswer: correctAnswer.slice(0, 120),
         tolerance:
@@ -571,9 +753,9 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
     const systemInstruction = [
       `You are a senior Indian exam paper setter for ${examLabel}.`,
       'Match true NTA / IIT exam-hall difficulty: AVOID trivial 1-line plug-in questions. Favor multi-step reasoning, graphs, edge cases, Assertion-Reason, Match-List, and clever realistic distractors.',
-      'For ~30% of questions where a figure genuinely helps (kinematics/projectile/pulley/FBD, ray optics, circuits, graphs, geometry/conics, organic cis-trans/ring structures, energy curves, biology growth/ECG/pedigree graphs), include a clean crisp `diagram` object with a valid self-contained SVG (`viewBox="0 0 380 240"`, clean white background, dark `#0f172a` strokes, `#1d4ed8`/`#dc2626`/`#059669` accents, readable `font-size="11"` labels, zero overlapping text). NEVER say "as shown in the figure" unless you actually provide `diagram.svg`.',
-      'Double-check EVERY calculation, sign convention, unit conversion, and answer key BEFORE outputting.',
-      'For math/chemistry expressions, ALWAYS wrap LaTeX formulas cleanly inside single $...$ (e.g., $\\frac{a}{b}$, $x^2$, $\\sqrt{3}$, $\\ln 2 = 0.693$) — never emit bare un-delimited backslash commands.',
+      DIAGRAM_SPEC_GUIDE,
+      'MATH ACCURACY RULE (CRITICAL): Before finalizing EVERY calculation, solve it step-by-step converting decimals to exact fractions (e.g., 6 / 1.5 = 6 / (3/2) = 12/3 = 4, NOT 8). Then plug your final correctAnswer BACK into EVERY equation in the question statement to verify it satisfies all conditions. If it does not check out, recompute and fix correctAnswer and explanation.',
+      'For math/chemistry expressions in prompt/options/explanation, ALWAYS wrap LaTeX formulas cleanly inside single $...$ (e.g., $\\frac{a}{b}$, $x^2$, $\\sqrt{3}$, $\\ln 2 = 0.693$) — never emit bare un-delimited backslash commands.',
       'Keep sourceLabel short and student-friendly (e.g., "JEE Main PYQ Pattern · 2023" or "Adaptive Practice") — never include field names like questionType="mcq".',
       'Return strictly valid JSON matching the requested schema.',
     ].join(' ');
@@ -585,7 +767,7 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
       focusBlock,
       groundingNotes ? `Grounded web search notes from official portals:\n${groundingNotes}` : '',
       excludeBlock,
-      'Each question needs: subject, chapter, topic, questionType, sourceType, sourceLabel, difficulty, prompt, optional diagram ({ svg, caption, kind }), options, correctAnswer, tolerance, unit, hint (concise nudge without giving away the answer), and explanation (clear step-by-step derivation leading exactly to correctAnswer).',
+      'Each question needs: subject, chapter, topic, questionType, sourceType, sourceLabel, difficulty, prompt, optional diagramSpec (STRONGLY preferred for crisp textbook figures) or diagram ({ svg, caption, kind }), options, correctAnswer, tolerance, unit, hint (concise nudge without giving away the answer), and explanation (clear step-by-step derivation leading exactly to correctAnswer).',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -594,7 +776,7 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
       model: params.fastStart ? FAST_MODEL_NAME : MODEL_NAME,
       input: userPrompt,
       system_instruction: systemInstruction,
-      generation_config: { thinking_level: params.fastStart ? 'minimal' : 'low' },
+      generation_config: { thinking_level: params.fastStart ? 'low' : 'medium' },
       store: false,
       response_format: {
         type: 'text',
@@ -615,6 +797,7 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
                   sourceLabel: { type: 'string' },
                   difficulty: { type: 'string', enum: ['foundation', 'exam', 'challenge'] },
                   prompt: { type: 'string' },
+                  diagramSpec: diagramSpecSchema,
                   diagram: {
                     type: 'object',
                     properties: {
@@ -788,12 +971,12 @@ app.post('/api/questions/explain', async (req: Request, res: Response) => {
       `Exam: ${examLabel} · ${data.subject} · ${data.chapter} (${data.topic})`,
       `Question: ${data.prompt}`,
       data.options.length > 0 ? `Options: ${data.options.join(' | ')}` : 'Type: Numerical Value',
-      `Correct Answer: ${data.correctAnswer}`,
+      `Stored Answer Key (VERIFY INDEPENDENTLY — do NOT trust blindly; it may contain an error): ${data.correctAnswer}`,
       data.studentAnswer ? `Student's Answer: ${data.studentAnswer}` : '',
       data.followUp
         ? `Student's Question: ${data.followUp}`
-        : 'Explain the underlying concept clearly, show the fastest exam-hall method, and highlight the single most common trap students fall into on this question.',
-      'Use clean plain-text Unicode math/chemistry symbols (no raw LaTeX). Keep it concise and focused (max 220 words).',
+        : 'Solve the problem from scratch step-by-step, check your final answer by substituting it back into the original question conditions, and explain clearly.',
+      'Format rules: Wrap math formulas cleanly in single $...$ (e.g., $R = 6 / 1.5 = 4\\,\\Omega$). Do NOT use **markdown asterisks**. Keep it crisp and focused (max 240 words).',
     ]
       .filter(Boolean)
       .join('\n');
@@ -801,8 +984,15 @@ app.post('/api/questions/explain', async (req: Request, res: Response) => {
     const interaction = await createInteractionWithFallback(ai, {
       model: MODEL_NAME,
       input: promptText,
-      system_instruction: 'You are a calm, clear Indian exam mentor helping a student master JEE, NEET, CBSE, and CUET concepts.',
-      generation_config: { thinking_level: 'low' },
+      system_instruction: [
+        'You are a rigorous, honest Indian exam mentor (JEE, NEET, CBSE, CUET).',
+        'CRITICAL ACCURACY RULES:',
+        '1. ALWAYS solve the problem independently from scratch BEFORE looking at the Stored Answer Key.',
+        '2. Verify EVERY arithmetic operation explicitly using exact fractions (e.g., 6 / 1.5 = 6 ÷ (3/2) = 6 × (2/3) = 4, NEVER guess).',
+        '3. Plug your final value back into EVERY condition of the question to confirm it holds.',
+        '4. If the Stored Answer Key disagrees with your verified calculation, DO NOT invent fake arithmetic to defend it! Clearly and politely state that the stored answer key appears to have a typo/error, show the exact verified answer, and validate the student if their answer is correct.',
+      ].join(' '),
+      generation_config: { thinking_level: 'medium' },
       store: false,
     });
 
@@ -992,6 +1182,7 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
               sourceLabel: { type: 'string' },
               difficulty: { type: 'string', enum: ['foundation', 'exam', 'challenge'] },
               prompt: { type: 'string' },
+              diagramSpec: diagramSpecSchema,
               diagram: {
                 type: 'object',
                 properties: {
@@ -1055,10 +1246,10 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
         branchNote,
         rigorLevel,
         subjectDiagramGuide,
-        'SVG Diagram Rules: Use `<svg viewBox="0 0 380 240" xmlns="http://www.w3.org/2000/svg">` with white background `<rect width="380" height="240" fill="#ffffff"/>`, crisp `#0f172a` lines (`stroke-width="1.8"`), subtle `#1d4ed8`/`#dc2626`/`#059669` highlights, `<defs><marker id="arr"...>` for vector/axis arrowheads, and legible `<text font-size="11" font-family="sans-serif" fill="#0f172a">` labels with generous spacing so text NEVER overlaps lines. NEVER refer to a "given figure / shown graph / structure below" unless you include a complete, mathematically accurate `diagram.svg` matching the question data!',
+        DIAGRAM_SPEC_GUIDE,
         `Spread questions across distinct chapters, emphasizing: ${bucketFocus}.`,
-        'Double-check EVERY calculation, sign, stereochemistry label (cis/trans, E/Z, R/S), ray direction, graph intercept/slope, and answer key BEFORE outputting.',
-        'Wrap all math/chemistry expressions cleanly inside single $...$ (e.g., $\\frac{a}{b}$, $x^2$, $\\sqrt{3}$) — never output bare un-delimited LaTeX.',
+        'MATH ACCURACY RULE (CRITICAL): Solve every numerical step using exact fractions (e.g., 6 / 1.5 = 6 ÷ (3/2) = 4, NOT 8). Double-check EVERY calculation, sign, stereochemistry label (cis/trans, E/Z, R/S), ray direction, graph intercept/slope, and plug your final answer BACK into every original condition before finalizing the key.',
+        'Wrap all math/chemistry expressions in prompt/options/explanation cleanly inside single $...$ (e.g., $\\frac{a}{b}$, $x^2$, $\\sqrt{3}$) — never output bare un-delimited LaTeX.',
         `Set sourceType="pyq" and sourceLabel="${examLabel} ${params.year} · ${params.sectionLabel}".`,
         'Return strictly valid JSON.',
       ].join(' ');
@@ -1066,20 +1257,20 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
       const userPrompt = [
         `Produce EXACTLY ${chunk.count} distinct, high-rigor exam-hall questions (batch ${chunkIdx + 1} of ${chunks.length}) for ${examLabel} ${params.year} (${params.shiftLabel}) — Section: ${params.sectionLabel}.`,
         typeRule,
-        `Ensure at least ${Math.max(1, Math.round(chunk.count * 0.3))} questions in this batch include a rich, accurate \`diagram\` object ({ svg, caption, kind }).`,
+        `Ensure at least ${Math.max(1, Math.round(chunk.count * 0.3))} questions in this batch include a crisp diagram using \`diagramSpec\` (strongly preferred) or clean \`diagram.svg\`.`,
         'Avoid repeating identical formulas, numbers, or phrasing across questions in this batch.',
         groundingNotes ? `Reference notes from web search on ${params.year} paper:\n${groundingNotes}` : '',
-        'Each question requires: subject, chapter, topic, questionType, sourceType, sourceLabel, difficulty, prompt, optional diagram ({ svg, caption, kind }), options, correctAnswer, tolerance, unit, hint, explanation.',
+        'Each question requires: subject, chapter, topic, questionType, sourceType, sourceLabel, difficulty, prompt, optional diagramSpec or diagram ({ svg, caption, kind }), options, correctAnswer, tolerance, unit, hint, explanation.',
       ]
         .filter(Boolean)
         .join('\n\n');
 
-      // Use MODEL_NAME when available with thinking_level='low', falling back to FAST_MODEL_NAME on 429
+      // Use MODEL_NAME when available with thinking_level='medium', falling back to FAST_MODEL_NAME ('low') on 429
       const interaction = await createInteractionWithFallback(ai, {
         model: MODEL_NAME,
         input: userPrompt,
         system_instruction: systemInstruction,
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'medium' },
         store: false,
         response_format: {
           type: 'text',

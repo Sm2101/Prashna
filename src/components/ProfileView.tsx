@@ -12,6 +12,7 @@ import {
 import { EXAM_LIST, getExamSpec, STUDENT_CLASSES } from '../data/examCatalog';
 import { updateUserProfileDetails } from '../lib/db';
 import { syncLeaderboardEntry } from '../lib/leaderboardDb';
+import { syncPublicProfile } from '../lib/socialDb';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ShareButton } from './ShareButton';
 import type { ExamId, StudentClass, UserProfile } from '../types/exam';
@@ -204,6 +205,7 @@ export function ProfileView({ profile, onProfileUpdated, onSignOut }: ProfileVie
       };
       onProfileUpdated(nextProfile);
       void syncLeaderboardEntry(nextProfile);
+      void syncPublicProfile(nextProfile);
       setSavedNotice(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not save profile changes.');
@@ -261,7 +263,15 @@ export function ProfileView({ profile, onProfileUpdated, onSignOut }: ProfileVie
               <h2 className="font-display text-xl font-bold text-slate-900 truncate">
                 {displayName || profile.displayName}
               </h2>
-              <p className="text-xs text-slate-500 truncate">{profile.email}</p>
+              <p className="text-xs text-slate-500 truncate">
+                {profile.username ? (
+                  <span className="font-mono font-semibold text-blue-700 mr-1.5">
+                    @{profile.username}
+                  </span>
+                ) : null}
+                {profile.username ? '· ' : ''}
+                {profile.email}
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 font-mono tabular-nums">
               <span>{profile.totalAttempted} solved</span>

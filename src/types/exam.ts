@@ -96,6 +96,8 @@ export interface UserProfile {
   onboardingComplete: boolean;
   avatarDataUrl?: string;
   targetExamDates?: Partial<Record<ExamId, string>>;
+  username?: string;
+  bio?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -206,6 +208,7 @@ export interface PracticeConfig {
   isMistakeRetry?: boolean;
   isOfflinePack?: boolean;
   resumeSession?: boolean;
+  challengeId?: string;
 }
 
 export interface PyqSearchResult {
@@ -349,3 +352,117 @@ export interface CommunityDraft {
   subject: string;
   body: string;
 }
+
+// ---- Social Community Space (Friends, Unique Handles, Inbox, Challenges) ----
+export type FriendRequestStatus = 'pending' | 'accepted' | 'declined';
+export type ChatMessageKind = 'text' | 'challenge' | 'target_update';
+export type StudyChallengeStatus = 'pending' | 'active' | 'completed' | 'declined';
+
+export interface PublicProfile {
+  uid: string;
+  username: string;
+  displayName: string;
+  displayNameLower: string;
+  studentClass: StudentClass;
+  activeExam: ExamId;
+  targetExams: ExamId[];
+  dailyGoal: number;
+  currentStreak: number;
+  avatarDataUrl?: string;
+  bio?: string;
+  updatedAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export interface FriendRequest {
+  requestId: string;
+  fromUid: string;
+  toUid: string;
+  fromName: string;
+  fromUsername: string;
+  fromAvatar?: string;
+  fromExam: ExamId;
+  toName: string;
+  toUsername: string;
+  toAvatar?: string;
+  toExam: ExamId;
+  status: FriendRequestStatus;
+  participants: string[];
+  createdAt?: { toDate?: () => Date; seconds?: number };
+  updatedAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export interface SharedTargetPayload {
+  exam: ExamId;
+  label: string;
+  date: string;
+  dailyGoal: number;
+}
+
+export interface Conversation {
+  convId: string;
+  participants: string[];
+  userAUid: string;
+  userAName: string;
+  userAUsername: string;
+  userAAvatar?: string;
+  userAExam: ExamId;
+  userBUid: string;
+  userBName: string;
+  userBUsername: string;
+  userBAvatar?: string;
+  userBExam: ExamId;
+  lastMessageText: string;
+  lastMessageAt?: { toDate?: () => Date; seconds?: number };
+  lastSenderUid: string;
+  unreadForUid: string;
+  sharedTargetExam?: ExamId | '';
+  sharedTargetLabel?: string;
+  sharedTargetDate?: string;
+  sharedTargetDailyGoal?: number;
+  sharedTargetUpdatedBy?: string;
+  createdAt?: { toDate?: () => Date; seconds?: number };
+  updatedAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export interface ChatMessage {
+  messageId: string;
+  convId: string;
+  senderUid: string;
+  kind: ChatMessageKind;
+  text: string;
+  challengeId?: string;
+  metaExam?: ExamId;
+  metaSubject?: string;
+  metaLabel?: string;
+  metaDate?: string;
+  metaDailyGoal?: number;
+  metaCount?: number;
+  metaDifficulty?: DifficultyLevel;
+  createdAt?: { toDate?: () => Date; seconds?: number };
+}
+
+export interface StudyChallenge {
+  challengeId: string;
+  convId: string;
+  participants: string[];
+  creatorUid: string;
+  creatorName: string;
+  creatorUsername: string;
+  opponentUid: string;
+  opponentName: string;
+  opponentUsername: string;
+  exam: ExamId;
+  subject: string;
+  difficulty: DifficultyLevel;
+  questionCount: number;
+  status: StudyChallengeStatus;
+  creatorScore: number;
+  creatorCorrect: number;
+  creatorDone: boolean;
+  opponentScore: number;
+  opponentCorrect: number;
+  opponentDone: boolean;
+  createdAt?: { toDate?: () => Date; seconds?: number };
+  updatedAt?: { toDate?: () => Date; seconds?: number };
+}
+

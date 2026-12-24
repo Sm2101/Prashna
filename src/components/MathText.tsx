@@ -62,6 +62,35 @@ function tokenizeMath(input: string): Segment[] {
  * Fallback renderer for bare LaTeX commands leaked outside $...$,
  * plus light caret superscript formatting for plain text like x^2 or 10^-3.
  */
+function renderWithBoldAndPowers(text: string, keyPrefix: string) {
+  const boldParts = text.split(/(\*\*[^*\n]+\*\*)/g);
+  return boldParts.map((chunk, bIdx) => {
+    if (!chunk) return null;
+    const isBold = chunk.startsWith('**') && chunk.endsWith('**') && chunk.length > 4;
+    const content = isBold ? chunk.slice(2, -2) : chunk;
+    const powParts = content.split(/([A-Za-z0-9)\]]+\^-?\d+)/g);
+    const inner = powParts.map((sub, sIdx) => {
+      const powMatch = /^([A-Za-z0-9)\]]+)\^(-?\d+)$/.exec(sub);
+      if (powMatch && powMatch[1].length <= 8) {
+        return (
+          <span key={`${keyPrefix}-s-${bIdx}-${sIdx}`}>
+            {powMatch[1]}
+            <sup className="text-[0.75em] leading-none">{powMatch[2]}</sup>
+          </span>
+        );
+      }
+      return <span key={`${keyPrefix}-t-${bIdx}-${sIdx}`}>{sub}</span>;
+    });
+    return isBold ? (
+      <strong key={`${keyPrefix}-b-${bIdx}`} className="font-semibold text-slate-900">
+        {inner}
+      </strong>
+    ) : (
+      <span key={`${keyPrefix}-p-${bIdx}`}>{inner}</span>
+    );
+  });
+}
+
 function renderPlainWithStrayLatex(text: string, keyPrefix: string) {
   const strayLatexRegex =
     /(\\(?:frac|dfrac|tfrac|sqrt|ln|log|sin|cos|tan|cot|sec|csc|int|sum|prod|lim|times|cdot|div|pm|mp|approx|neq|leq|geq|le|ge|infty|rightarrow|leftarrow|leftrightarrow|rightleftharpoons|to|Delta|alpha|beta|gamma|delta|theta|lambda|mu|pi|sigma|omega|Omega|phi|rho|varepsilon)\b(?:\s*\{[^{}]*\}(?:\s*\{[^{}]*\})?)?)/g;
@@ -91,24 +120,7 @@ function renderPlainWithStrayLatex(text: string, keyPrefix: string) {
     }
     strayLatexRegex.lastIndex = 0;
 
-    // Lightly format simple caret powers like x^2 or 10^-3
-    const powParts = part.split(/([A-Za-z0-9)\]]+\^-?\d+)/g);
-    return (
-      <span key={`${keyPrefix}-p-${idx}`}>
-        {powParts.map((sub, sIdx) => {
-          const powMatch = /^([A-Za-z0-9)\]]+)\^(-?\d+)$/.exec(sub);
-          if (powMatch && powMatch[1].length <= 8) {
-            return (
-              <span key={`${keyPrefix}-s-${idx}-${sIdx}`}>
-                {powMatch[1]}
-                <sup className="text-[0.75em] leading-none">{powMatch[2]}</sup>
-              </span>
-            );
-          }
-          return <span key={`${keyPrefix}-t-${idx}-${sIdx}`}>{sub}</span>;
-        })}
-      </span>
-    );
+    return <span key={`${keyPrefix}-r-${idx}`}>{renderWithBoldAndPowers(part, `${keyPrefix}-${idx}`)}</span>;
   });
 }
 

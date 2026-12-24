@@ -1074,6 +1074,143 @@
         "createdBy",
         "createdAt"
       ]
+    },
+    "UsernameClaim": {
+      "title": "Unique Username Claim",
+      "description": "Maps a unique lowercase handle to its owning user UID.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "pattern": "^[a-z0-9_]{3,24}$" },
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "uid", "createdAt"]
+    },
+    "PublicProfile": {
+      "title": "Public Student Discovery Profile",
+      "description": "PII-free profile (no email) used for username/name friend search and display.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "pattern": "^[a-z0-9_]{3,24}$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "displayNameLower": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "studentClass": { "type": "string", "enum": ["class_10", "class_11", "class_12", "dropper"] },
+        "activeExam": { "type": "string", "enum": ["jee_main", "jee_advanced", "neet_ug", "cbse_12", "cbse_10", "cuet_ug"] },
+        "targetExams": { "type": "array" },
+        "dailyGoal": { "type": "number" },
+        "currentStreak": { "type": "number" },
+        "avatarDataUrl": { "type": "string", "maxLength": 140000 },
+        "bio": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "displayNameLower", "studentClass", "activeExam", "targetExams", "dailyGoal", "currentStreak", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "Friend Request",
+      "description": "Directed friend request and accepted friendship record between two users.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string" },
+        "toUid": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "fromAvatar": { "type": "string" },
+        "fromExam": { "type": "string" },
+        "toName": { "type": "string" },
+        "toUsername": { "type": "string" },
+        "toAvatar": { "type": "string" },
+        "toExam": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "participants": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "fromUid", "toUid", "fromName", "fromUsername", "fromExam", "toName", "toUsername", "toExam", "status", "participants", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Direct Study Conversation",
+      "description": "1:1 friend chat metadata with optional pinned shared study target.",
+      "type": "object",
+      "properties": {
+        "convId": { "type": "string" },
+        "participants": { "type": "array" },
+        "userAUid": { "type": "string" },
+        "userAName": { "type": "string" },
+        "userAUsername": { "type": "string" },
+        "userAAvatar": { "type": "string" },
+        "userAExam": { "type": "string" },
+        "userBUid": { "type": "string" },
+        "userBName": { "type": "string" },
+        "userBUsername": { "type": "string" },
+        "userBAvatar": { "type": "string" },
+        "userBExam": { "type": "string" },
+        "lastMessageText": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "lastSenderUid": { "type": "string" },
+        "unreadForUid": { "type": "string" },
+        "sharedTargetExam": { "type": "string" },
+        "sharedTargetLabel": { "type": "string" },
+        "sharedTargetDate": { "type": "string" },
+        "sharedTargetDailyGoal": { "type": "number" },
+        "sharedTargetUpdatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["convId", "participants", "userAUid", "userAName", "userAUsername", "userAExam", "userBUid", "userBName", "userBUsername", "userBExam", "lastMessageText", "lastMessageAt", "lastSenderUid", "unreadForUid", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "Conversation Message",
+      "description": "Individual chat message supporting text, challenge invite, and shared target update bubbles.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string" },
+        "convId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "kind": { "type": "string", "enum": ["text", "challenge", "target_update"] },
+        "text": { "type": "string", "maxLength": 1200 },
+        "challengeId": { "type": "string" },
+        "metaExam": { "type": "string" },
+        "metaSubject": { "type": "string" },
+        "metaLabel": { "type": "string" },
+        "metaDate": { "type": "string" },
+        "metaDailyGoal": { "type": "number" },
+        "metaCount": { "type": "number" },
+        "metaDifficulty": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "convId", "senderUid", "kind", "text", "createdAt"]
+    },
+    "StudyChallenge": {
+      "title": "1v1 Study Challenge",
+      "description": "Head-to-head quiz challenge between two friends with live score tracking.",
+      "type": "object",
+      "properties": {
+        "challengeId": { "type": "string" },
+        "convId": { "type": "string" },
+        "participants": { "type": "array" },
+        "creatorUid": { "type": "string" },
+        "creatorName": { "type": "string" },
+        "creatorUsername": { "type": "string" },
+        "opponentUid": { "type": "string" },
+        "opponentName": { "type": "string" },
+        "opponentUsername": { "type": "string" },
+        "exam": { "type": "string" },
+        "subject": { "type": "string" },
+        "difficulty": { "type": "string" },
+        "questionCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "active", "completed", "declined"] },
+        "creatorScore": { "type": "number" },
+        "creatorCorrect": { "type": "number" },
+        "creatorDone": { "type": "boolean" },
+        "opponentScore": { "type": "number" },
+        "opponentCorrect": { "type": "number" },
+        "opponentDone": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["challengeId", "convId", "participants", "creatorUid", "creatorName", "creatorUsername", "opponentUid", "opponentName", "opponentUsername", "exam", "subject", "difficulty", "questionCount", "status", "creatorScore", "creatorCorrect", "creatorDone", "opponentScore", "opponentCorrect", "opponentDone", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1132,6 +1269,30 @@
     "/paperBank/{paperId}/sections/{sectionId}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/PaperBankChunk" },
       "description": "Bounded JSON chunks of cached questions for fast, reliable section loads."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Atomic unique handle reservation mapping lowercase username to owner UID."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "PII-free public student discovery records for username and name search."
+    },
+    "/friendRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Friend invitations and accepted friendships visible strictly to the two participants."
+    },
+    "/conversations/{convId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "1:1 friend chat threads with optional pinned shared study target."
+    },
+    "/conversations/{convId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time messages inside a friend conversation, gated by parent conversation participants."
+    },
+    "/studyChallenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/StudyChallenge" },
+      "description": "1v1 friend quiz challenges with live score tracking."
     }
   }
 }

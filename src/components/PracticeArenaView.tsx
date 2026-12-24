@@ -26,6 +26,7 @@ import {
   saveBookmark,
 } from '../lib/db';
 import { saveQuestionsToOfflinePack } from '../lib/offlinePack';
+import { submitChallengeResult } from '../lib/socialDb';
 import {
   clearSavedSession,
   loadSavedSession,
@@ -428,6 +429,14 @@ export function PracticeArenaView({
       if (effectiveSessionId && navigator.onLine && !config.isOfflinePack) {
         await finalizePracticeSession(profileRef.current.uid, effectiveSessionId, countersRef.current);
       }
+      if (config.challengeId && navigator.onLine) {
+        await submitChallengeResult(
+          config.challengeId,
+          profileRef.current.uid,
+          countersRef.current.score,
+          countersRef.current.correctCount
+        ).catch(() => {});
+      }
       if (shouldAutoSave) clearSavedSession(profileRef.current.uid);
       setSessionCompleted(true);
     } catch (err) {
@@ -437,6 +446,7 @@ export function PracticeArenaView({
     }
   }, [
     answers,
+    config.challengeId,
     config.isOfflinePack,
     examSpec,
     onProfileUpdated,
@@ -676,9 +686,17 @@ export function PracticeArenaView({
         // Proceed to summary even if already finalized
       }
     }
+    if (config.challengeId && !sessionCompleted && navigator.onLine) {
+      await submitChallengeResult(
+        config.challengeId,
+        profileRef.current.uid,
+        countersRef.current.score,
+        countersRef.current.correctCount
+      ).catch(() => {});
+    }
     if (shouldAutoSave) clearSavedSession(profileRef.current.uid);
     setSessionCompleted(true);
-  }, [config.isOfflinePack, finishTimedTest, isTimed, sessionCompleted, sessionId, shouldAutoSave]);
+  }, [config.challengeId, config.isOfflinePack, finishTimedTest, isTimed, sessionCompleted, sessionId, shouldAutoSave]);
 
   // Keyboard shortcuts: A/B/C/D select option, H toggles hint, Enter checks/moves next
   useEffect(() => {
