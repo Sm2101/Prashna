@@ -93,6 +93,8 @@ export async function fetchCbtSection(params: {
   sectionLabel: string;
   subject: string;
   count: number;
+  mcqCount?: number;
+  numericalCount?: number;
   includeNumerical: boolean;
   fast?: boolean;
 }): Promise<{ questions: GeneratedQuestion[]; citations: CitationSource[]; cached: boolean }> {

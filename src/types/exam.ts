@@ -51,6 +51,12 @@ export interface CitationSource {
   isOfficial: boolean;
 }
 
+export interface QuestionDiagram {
+  svg: string;
+  caption?: string;
+  kind?: 'graph' | 'physics' | 'optics' | 'circuit' | 'geometry' | 'chemistry' | 'biology';
+}
+
 export interface GeneratedQuestion {
   id: string;
   exam: ExamId;
@@ -62,6 +68,7 @@ export interface GeneratedQuestion {
   sourceLabel: string;
   difficulty: DifficultyLevel;
   prompt: string;
+  diagram?: QuestionDiagram;
   options: string[];
   correctAnswer: string;
   tolerance?: number;

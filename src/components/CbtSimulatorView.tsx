@@ -10,7 +10,9 @@ import {
   ExternalLink,
   Loader2,
   LogOut,
+  Maximize2,
   RotateCcw,
+  ShieldAlert,
   User as UserIcon,
   XCircle,
 } from 'lucide-react';
@@ -34,6 +36,7 @@ import {
 } from '../lib/db';
 import { printCbtPaper } from '../lib/printSheet';
 import { MathText } from './MathText';
+import { QuestionDiagram } from './QuestionDiagram';
 import type { AttemptResult, GeneratedQuestion, UserProfile } from '../types/exam';
 
 interface CbtSimulatorViewProps {
@@ -129,9 +132,37 @@ export function CbtSimulatorView({
 
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [reviewFilter, setReviewFilter] = useState<'all' | 'incorrect' | 'correct' | 'skipped'>('all');
+
+  // Strict Fullscreen Proctoring State
+  const fsSupported = useMemo(() => {
+    if (typeof document === 'undefined') return false;
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    return Boolean(el.requestFullscreen || el.webkitRequestFullscreen);
+  }, []);
+
+  const readIsFullscreen = () => {
+    if (typeof document === 'undefined') return false;
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+  };
+
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => readIsFullscreen());
+  const [fsExitCount, setFsExitCount] = useState(0);
+  const [autoSubmitReason, setAutoSubmitReason] = useState<
+    '' | 'time_up' | 'fullscreen_violations'
+  >('');
+
+  const fsExitCountRef = useRef(0);
+  const enteredFsOnceRef = useRef(readIsFullscreen());
+  const intentionalExitRef = useRef(false);
+  const submittedRef = useRef(false);
+  const finalizeRef = useRef<(() => Promise<void>) | null>(null);
 
   const questionStartRef = useRef<number>(Date.now());
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
@@ -142,6 +173,43 @@ export function CbtSimulatorView({
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
+
+  useEffect(() => {
+    submittedRef.current = submitted;
+  }, [submitted]);
+
+  const requestExamFullscreen = useCallback(async () => {
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      } else if (el.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+      }
+      enteredFsOnceRef.current = true;
+      setIsFullscreen(true);
+    } catch {
+      // Browser may require a direct click on the lock overlay button
+    }
+  }, []);
+
+  const exitExamFullscreen = useCallback(async () => {
+    const doc = document as Document & {
+      webkitExitFullscreen?: () => Promise<void> | void;
+      webkitFullscreenElement?: Element | null;
+    };
+    try {
+      if (doc.fullscreenElement && doc.exitFullscreen) {
+        await doc.exitFullscreen();
+      } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
+        await doc.webkitExitFullscreen();
+      }
+    } catch {
+      // Ignore if already exited
+    }
+  }, []);
 
   const loadSection = useCallback(
     async (secSpec: CbtLaunchConfig['sections'][number], fast: boolean) => {
@@ -156,6 +224,8 @@ export function CbtSimulatorView({
           sectionLabel: secSpec.label,
           subject: secSpec.subject,
           count: secSpec.count,
+          mcqCount: secSpec.mcqCount,
+          numericalCount: secSpec.numericalCount,
           includeNumerical: secSpec.includeNumerical,
           fast,
         });
@@ -206,12 +276,14 @@ export function CbtSimulatorView({
         questionStartRef.current = Date.now();
         setLoadingInitial(false);
 
-        // Load remaining sections quietly in the background
+        // Load remaining sections quietly in sequence to avoid free-tier rate spikes
         for (let i = 1; i < config.sections.length; i++) {
           const sec = config.sections[i];
-          void loadSection(sec, true).catch(() => {
+          try {
+            await loadSection(sec, true);
+          } catch {
             // User can retry by clicking the section tab
-          });
+          }
         }
       } catch (err) {
         setErrorMsg(
@@ -473,14 +545,20 @@ export function CbtSimulatorView({
     return { score, maxScore, correct, incorrect, skipped, attempted, accuracy, perSection, itemResults };
   }, [examSpec, responses, sections, statuses]);
 
-  const handleFinalizeSubmit = useCallback(async () => {
-    if (submitted) return;
-    commitTimeOnCurrent();
-    setShowSubmitModal(false);
-    setSubmitted(true);
-    clearActiveCbt(profileRef.current.uid);
+  const handleFinalizeSubmit = useCallback(
+    async (reason: '' | 'time_up' | 'fullscreen_violations' = '') => {
+      if (submittedRef.current) return;
+      submittedRef.current = true;
+      intentionalExitRef.current = true;
+      commitTimeOnCurrent();
+      setShowSubmitModal(false);
+      setShowExitConfirm(false);
+      if (reason) setAutoSubmitReason(reason);
+      setSubmitted(true);
+      clearActiveCbt(profileRef.current.uid);
+      void exitExamFullscreen();
 
-    const timeUsedSeconds = Math.max(1, totalDurationSeconds - remainingSeconds);
+      const timeUsedSeconds = Math.max(1, totalDurationSeconds - remainingSeconds);
     recordCbtHistory(profileRef.current.uid, {
       id: `cbt_${Date.now()}`,
       presetId: config.preset.id,
@@ -560,13 +638,62 @@ export function CbtSimulatorView({
     commitTimeOnCurrent,
     config,
     examSpec.correctMarks,
+    exitExamFullscreen,
     onProfileUpdated,
     remainingSeconds,
     results,
-    submitted,
     timeSpentMs,
     totalDurationSeconds,
   ]);
+
+  useEffect(() => {
+    finalizeRef.current = () => handleFinalizeSubmit('fullscreen_violations');
+  }, [handleFinalizeSubmit]);
+
+  // Listen to fullscreen transitions and enforce 3 consecutive exits -> auto-submit
+  useEffect(() => {
+    if (!fsSupported) return;
+    const handleFsChange = () => {
+      const nowFs = readIsFullscreen();
+      setIsFullscreen(nowFs);
+
+      if (nowFs) {
+        enteredFsOnceRef.current = true;
+        return;
+      }
+
+      if (
+        loadingInitial ||
+        submittedRef.current ||
+        intentionalExitRef.current ||
+        !enteredFsOnceRef.current
+      ) {
+        return;
+      }
+
+      const nextCount = fsExitCountRef.current + 1;
+      fsExitCountRef.current = nextCount;
+      setFsExitCount(nextCount);
+
+      if (nextCount >= 3) {
+        void finalizeRef.current?.();
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFsChange);
+    document.addEventListener('webkitfullscreenchange', handleFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFsChange);
+      document.removeEventListener('webkitfullscreenchange', handleFsChange);
+    };
+  }, [fsSupported, loadingInitial]);
+
+  // Attempt entering fullscreen automatically once paper loads if not already in it
+  useEffect(() => {
+    if (!loadingInitial && !submitted && fsSupported && !readIsFullscreen()) {
+      void requestExamFullscreen();
+    }
+  }, [fsSupported, loadingInitial, requestExamFullscreen, submitted]);
 
   // Countdown timer
   useEffect(() => {
@@ -575,7 +702,7 @@ export function CbtSimulatorView({
       setRemainingSeconds((prev) => {
         if (prev <= 1) {
           window.clearInterval(id);
-          void handleFinalizeSubmit();
+          void handleFinalizeSubmit('time_up');
           return 0;
         }
         return prev - 1;
@@ -615,6 +742,7 @@ export function CbtSimulatorView({
           label: s.label,
           questions: s.questions.map((q) => ({
             prompt: q.prompt,
+            diagram: q.diagram,
             options: q.options,
             correctAnswer: q.correctAnswer,
             explanation: q.explanation,
@@ -636,14 +764,26 @@ export function CbtSimulatorView({
             <Loader2 className="w-8 h-8 animate-spin text-blue-700 mx-auto" />
             <div>
               <h1 className="font-display text-lg font-bold text-slate-900">
-                Preparing CBT Exam Terminal
+                Preparing Full CBT Exam Paper
               </h1>
               <p className="text-sm text-slate-600 mt-1">
-                Loading {config.sections[0]?.label} first — remaining sections load automatically in the background.
+                Loading {config.sections[0]?.label} ({config.sections[0]?.count}Q
+                {config.sections[0]?.numericalCount
+                  ? `: ${config.sections[0].mcqCount} MCQ + ${config.sections[0].numericalCount} Numerical`
+                  : ''}
+                ) first — remaining sections load automatically in the background.
+              </p>
+              <p className="text-xs text-slate-500 mt-2">
+                Full-screen exam lock will activate automatically. Exiting fullscreen 3 consecutive
+                times auto-submits the test.
               </p>
             </div>
             <button
-              onClick={() => onExit(false)}
+              onClick={() => {
+                intentionalExitRef.current = true;
+                void exitExamFullscreen();
+                onExit(false);
+              }}
               className="text-xs font-medium text-slate-500 hover:text-slate-900 underline"
             >
               Cancel and go back
@@ -687,6 +827,30 @@ export function CbtSimulatorView({
         </div>
 
         <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6 flex-1">
+          {autoSubmitReason === 'fullscreen_violations' && (
+            <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl px-4 py-3 flex items-start gap-2.5 text-sm">
+              <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5 text-red-600" />
+              <div>
+                <p className="font-bold">Exam Auto-Submitted (Fullscreen Violation)</p>
+                <p className="text-xs mt-0.5">
+                  You exited fullscreen 3 consecutive times during the exam, so your responses were
+                  automatically submitted for evaluation.
+                </p>
+              </div>
+            </div>
+          )}
+          {autoSubmitReason === 'time_up' && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl px-4 py-3 flex items-start gap-2.5 text-sm">
+              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-amber-600" />
+              <div>
+                <p className="font-bold">Time Expired — Exam Auto-Submitted</p>
+                <p className="text-xs mt-0.5">
+                  Your exam timer reached 00:00:00 and all saved answers were submitted
+                  automatically.
+                </p>
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-4">
               <p className="text-xs text-slate-500">Total Score</p>
@@ -814,6 +978,11 @@ export function CbtSimulatorView({
                 <div className="text-sm text-slate-900 leading-relaxed">
                   <MathText text={item.q.prompt} />
                 </div>
+                {item.q.diagram?.svg && (
+                  <div className="pt-1">
+                    <QuestionDiagram diagram={item.q.diagram} compact />
+                  </div>
+                )}
                 <div className="text-xs space-y-1 bg-slate-50 border border-slate-200 rounded-lg p-3">
                   <p className="text-emerald-700 font-semibold">
                     Correct Answer: <MathText text={item.q.correctAnswer} />
@@ -843,6 +1012,12 @@ export function CbtSimulatorView({
             </a>
             <button
               onClick={() => {
+                submittedRef.current = false;
+                intentionalExitRef.current = false;
+                enteredFsOnceRef.current = false;
+                fsExitCountRef.current = 0;
+                setFsExitCount(0);
+                setAutoSubmitReason('');
                 setSubmitted(false);
                 setResponses({});
                 setDraft('');
@@ -855,6 +1030,7 @@ export function CbtSimulatorView({
                 setActiveQuestionIdx(0);
                 setRemainingSeconds(totalDurationSeconds);
                 questionStartRef.current = Date.now();
+                void requestExamFullscreen();
               }}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
             >
@@ -914,6 +1090,20 @@ export function CbtSimulatorView({
             </div>
           </div>
 
+          {fsSupported && (
+            <span
+              className={`hidden sm:inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded border whitespace-nowrap ${
+                fsExitCount === 0
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-red-50 text-red-700 border-red-300 animate-pulse'
+              }`}
+              title="Exiting fullscreen 3 consecutive times auto-submits the test"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              Warnings: {fsExitCount}/3
+            </span>
+          )}
+
           <span
             className={`sm:hidden font-mono text-xs font-bold px-2.5 py-1 rounded text-white tabular-nums ${
               isLowTime ? 'bg-red-600 animate-pulse' : 'bg-[#2563eb]'
@@ -924,9 +1114,9 @@ export function CbtSimulatorView({
 
           <button
             type="button"
-            onClick={() => onExit(false)}
+            onClick={() => setShowExitConfirm(true)}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-300 rounded-md hover:bg-slate-50"
-            title="Exit (progress is auto-saved)"
+            title="Save progress & exit"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Exit</span>
@@ -1023,8 +1213,12 @@ export function CbtSimulatorView({
                       Question {activeQuestionIdx + 1}:
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      {currentQuestion.questionType === 'mcq' ? 'Single Choice MCQ' : 'Numerical Value'} ·{' '}
-                      +{examSpec.correctMarks} /{' '}
+                      {currentQuestion.questionType === 'mcq'
+                        ? 'Section A · Single Choice MCQ'
+                        : config.preset.exam === 'jee_main'
+                        ? 'Section B · Integer Numerical Value'
+                        : 'Section B · Numerical Value'}{' '}
+                      · +{examSpec.correctMarks} /{' '}
                       {currentQuestion.questionType === 'numerical'
                         ? examSpec.numericalIncorrectMarks
                         : examSpec.incorrectMarks}{' '}
@@ -1055,6 +1249,13 @@ export function CbtSimulatorView({
                 <div className="text-[15px] sm:text-base text-slate-900 leading-[1.75] whitespace-pre-wrap max-w-4xl">
                   <MathText text={currentQuestion.prompt} />
                 </div>
+
+                {/* Diagram / Graph / Ray Diagram / Chemical Structure */}
+                {currentQuestion.diagram?.svg && (
+                  <div className="pt-1">
+                    <QuestionDiagram diagram={currentQuestion.diagram} />
+                  </div>
+                )}
 
                 {/* Options or Numerical Box */}
                 {currentQuestion.questionType === 'mcq' ? (
@@ -1366,12 +1567,106 @@ export function CbtSimulatorView({
               </button>
               <button
                 type="button"
-                onClick={() => void handleFinalizeSubmit()}
+                onClick={() => void handleFinalizeSubmit('')}
                 className="px-5 py-2 text-xs font-bold text-white bg-[#4CAF50] hover:bg-[#388E3C] rounded-lg"
               >
                 Confirm &amp; Submit
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Intentional Save & Exit Confirmation Modal */}
+      {showExitConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-xl max-w-sm w-full p-6 shadow-xl space-y-4">
+            <h3 className="font-display text-base font-bold text-slate-900">
+              Pause &amp; Exit Exam?
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Your answers and remaining time ({formatClock(remainingSeconds)}) are auto-saved so
+              you can resume later from the Tests tab.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowExitConfirm(false)}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+              >
+                Keep Taking Test
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  intentionalExitRef.current = true;
+                  void exitExamFullscreen();
+                  onExit(false);
+                }}
+                className="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg"
+              >
+                Save &amp; Exit
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Forced Fullscreen Exam Lock Overlay */}
+      {fsSupported && !isFullscreen && !submitted && !showExitConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[60] bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-7 shadow-2xl text-center space-y-4">
+            <div
+              className={`w-12 h-12 rounded-full mx-auto flex items-center justify-center ${
+                fsExitCount > 0 ? 'bg-red-100 text-red-600' : 'bg-blue-100 text-blue-700'
+              }`}
+            >
+              {fsExitCount > 0 ? (
+                <ShieldAlert className="w-6 h-6" />
+              ) : (
+                <Maximize2 className="w-6 h-6" />
+              )}
+            </div>
+            <div>
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                {fsExitCount > 0
+                  ? `Fullscreen Exited — Warning ${fsExitCount} of 3`
+                  : 'Fullscreen Mode Required'}
+              </h2>
+              <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
+                {fsExitCount > 0
+                  ? 'This exam is strictly locked to fullscreen mode. Returning is required to continue. Exiting fullscreen 3 consecutive times will automatically submit your paper.'
+                  : 'To simulate a real NTA exam hall, this CBT test runs in strict fullscreen mode. Exiting fullscreen 3 consecutive times will automatically submit your paper.'}
+              </p>
+            </div>
+            {fsExitCount > 0 && (
+              <div className="flex justify-center gap-2">
+                {[1, 2, 3].map((n) => (
+                  <span
+                    key={n}
+                    className={`w-8 h-2 rounded-full ${
+                      n <= fsExitCount ? 'bg-red-600' : 'bg-slate-200'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => void requestExamFullscreen()}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-[#16a34a] hover:bg-[#15803d] rounded-xl transition-colors"
+            >
+              <Maximize2 className="w-4 h-4" />
+              {fsExitCount > 0 ? 'Return to Fullscreen' : 'Enter Fullscreen & Start Exam'}
+            </button>
           </div>
         </div>
       )}

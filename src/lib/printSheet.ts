@@ -173,6 +173,7 @@ export function printCbtPaper(params: {
     label: string;
     questions: {
       prompt: string;
+      diagram?: { svg: string; caption?: string };
       options: string[];
       correctAnswer: string;
       explanation: string;
@@ -188,12 +189,28 @@ export function printCbtPaper(params: {
     day: 'numeric',
   });
 
+  const stripUnsafeSvg = (raw: string): string =>
+    raw
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<style[\s\S]*?<\/style>/gi, '')
+      .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+      .replace(/<(iframe|object|embed|image|use|animate|set|feImage)\b[^>]*\/?>/gi, '')
+      .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/javascript\s*:/gi, '')
+      .replace(/data\s*:/gi, '');
+
   let globalIndex = 0;
   const sectionsHtml = params.sections
     .map((sec) => {
       const qsHtml = sec.questions
         .map((q) => {
           globalIndex += 1;
+          const figHtml =
+            q.diagram?.svg && /<svg[\s>]/i.test(q.diagram.svg)
+              ? `<figure class="fig">${stripUnsafeSvg(q.diagram.svg)}${
+                  q.diagram.caption ? `<figcaption>${escapeHtml(q.diagram.caption)}</figcaption>` : ''
+                }</figure>`
+              : '';
           const optsHtml =
             q.options.length > 0
               ? `<ul class="opts">${q.options
@@ -214,6 +231,7 @@ export function printCbtPaper(params: {
 
           return `<article class="q">
             <p class="prompt"><strong>Q${globalIndex}.</strong> ${escapeHtml(q.prompt)}</p>
+            ${figHtml}
             ${optsHtml}
             ${ansBlock}
           </article>`;
@@ -238,6 +256,9 @@ export function printCbtPaper(params: {
     h2 { background: #eff6ff; border-left: 4px solid #1d4ed8; padding: 5px 10px; font-size: 13px; margin: 16px 0 10px; }
     .q { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; margin-bottom: 9px; break-inside: avoid; }
     .prompt { margin: 0 0 6px; white-space: pre-wrap; }
+    .fig { margin: 6px auto 8px; max-width: 320px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px; text-align: center; background: #fff; }
+    .fig svg { width: 100%; height: auto; max-height: 190px; display: block; }
+    .fig figcaption { font-size: 10px; color: #475569; margin-top: 3px; }
     .opts { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; }
     .opts li.correct { color: #065f46; font-weight: 600; }
     .num { margin: 4px 0; color: #475569; }

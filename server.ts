@@ -222,6 +222,57 @@ const explainSchema = z.object({
   followUp: z.string().max(500).optional().default(''),
 });
 
+const ALLOWED_DIAGRAM_KINDS = new Set([
+  'graph',
+  'physics',
+  'optics',
+  'circuit',
+  'geometry',
+  'chemistry',
+  'biology',
+]);
+
+function sanitizeSvgDiagram(raw: unknown): {
+  svg: string;
+  caption?: string;
+  kind?: 'graph' | 'physics' | 'optics' | 'circuit' | 'geometry' | 'chemistry' | 'biology';
+} | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const rawSvg = typeof obj.svg === 'string' ? obj.svg.trim() : '';
+  if (!rawSvg || rawSvg.length > 20000) return undefined;
+  if (!/<svg[\s>]/i.test(rawSvg) || !/<\/svg>/i.test(rawSvg)) return undefined;
+
+  // Strip dangerous elements & attributes defensively on the server too
+  let cleaned = rawSvg
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<(iframe|object|embed|image|use|animate|set|feImage)\b[^>]*\/?>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s+(?:xlink:)?href\s*=\s*("\s*(?!#)[^"]*"|'\s*(?!#)[^']*')/gi, '')
+    .replace(/javascript\s*:/gi, '')
+    .replace(/vbscript\s*:/gi, '')
+    .replace(/data\s*:/gi, '');
+
+  const match = cleaned.match(/<svg[\s\S]*<\/svg>/i);
+  if (!match) return undefined;
+  cleaned = match[0];
+
+  if (!/viewBox\s*=/i.test(cleaned)) {
+    cleaned = cleaned.replace(/<svg/i, '<svg viewBox="0 0 380 240"');
+  }
+
+  const caption =
+    typeof obj.caption === 'string' ? obj.caption.trim().slice(0, 180) : undefined;
+  const rawKind = typeof obj.kind === 'string' ? obj.kind.trim().toLowerCase() : '';
+  const kind = ALLOWED_DIAGRAM_KINDS.has(rawKind)
+    ? (rawKind as 'graph' | 'physics' | 'optics' | 'circuit' | 'geometry' | 'chemistry' | 'biology')
+    : undefined;
+
+  return { svg: cleaned, ...(caption ? { caption } : {}), ...(kind ? { kind } : {}) };
+}
+
 function sanitizeQuestionBatch(
   rawItems: unknown[],
   exam: string,
@@ -293,6 +344,7 @@ function sanitizeQuestionBatch(
             ? item.difficulty
             : 'exam',
         prompt: String(item.prompt || '').trim().slice(0, 4000),
+        diagram: sanitizeSvgDiagram(item.diagram),
         options,
         correctAnswer: correctAnswer.slice(0, 120),
         tolerance:
@@ -403,6 +455,8 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
 
     const systemInstruction = [
       `You are a senior Indian exam paper setter for ${examLabel}.`,
+      'Match true NTA / IIT exam-hall difficulty: AVOID trivial 1-line plug-in questions. Favor multi-step reasoning, graphs, edge cases, Assertion-Reason, Match-List, and clever realistic distractors.',
+      'For ~30% of questions where a figure genuinely helps (kinematics/projectile/pulley/FBD, ray optics, circuits, graphs, geometry/conics, organic cis-trans/ring structures, energy curves, biology growth/ECG/pedigree graphs), include a clean crisp `diagram` object with a valid self-contained SVG (`viewBox="0 0 380 240"`, clean white background, dark `#0f172a` strokes, `#1d4ed8`/`#dc2626`/`#059669` accents, readable `font-size="11"` labels, zero overlapping text). NEVER say "as shown in the figure" unless you actually provide `diagram.svg`.',
       'Double-check EVERY calculation, sign convention, unit conversion, and answer key BEFORE outputting.',
       'For math/chemistry expressions, ALWAYS wrap LaTeX formulas cleanly inside single $...$ (e.g., $\\frac{a}{b}$, $x^2$, $\\sqrt{3}$, $\\ln 2 = 0.693$) — never emit bare un-delimited backslash commands.',
       'Keep sourceLabel short and student-friendly (e.g., "JEE Main PYQ Pattern · 2023" or "Adaptive Practice") — never include field names like questionType="mcq".',
@@ -416,7 +470,7 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
       focusBlock,
       groundingNotes ? `Grounded web search notes from official portals:\n${groundingNotes}` : '',
       excludeBlock,
-      'Each question needs: subject, chapter, topic, questionType, sourceType, sourceLabel, difficulty, prompt, options, correctAnswer, tolerance, unit, hint (concise nudge without giving away the answer), and explanation (clear step-by-step derivation leading exactly to correctAnswer).',
+      'Each question needs: subject, chapter, topic, questionType, sourceType, sourceLabel, difficulty, prompt, optional diagram ({ svg, caption, kind }), options, correctAnswer, tolerance, unit, hint (concise nudge without giving away the answer), and explanation (clear step-by-step derivation leading exactly to correctAnswer).',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -446,6 +500,18 @@ app.post('/api/questions/generate', async (req: Request, res: Response) => {
                   sourceLabel: { type: 'string' },
                   difficulty: { type: 'string', enum: ['foundation', 'exam', 'challenge'] },
                   prompt: { type: 'string' },
+                  diagram: {
+                    type: 'object',
+                    properties: {
+                      svg: { type: 'string' },
+                      caption: { type: 'string' },
+                      kind: {
+                        type: 'string',
+                        enum: ['graph', 'physics', 'optics', 'circuit', 'geometry', 'chemistry', 'biology'],
+                      },
+                    },
+                    required: ['svg'],
+                  },
                   options: { type: 'array', items: { type: 'string' } },
                   correctAnswer: { type: 'string' },
                   tolerance: { type: 'number' },
@@ -641,7 +707,9 @@ const cbtSectionSchema = z.object({
   sectionId: z.string().max(60),
   sectionLabel: z.string().max(60),
   subject: z.string().max(80),
-  count: z.number().int().min(1).max(20),
+  count: z.number().int().min(1).max(60),
+  mcqCount: z.number().int().min(0).max(60).optional(),
+  numericalCount: z.number().int().min(0).max(25).optional(),
   includeNumerical: z.boolean().default(false),
   fast: z.boolean().optional().default(false),
 });
@@ -668,6 +736,30 @@ function pruneCache<T extends { createdAt: number }>(map: Map<string, T>, maxSiz
   }
 }
 
+interface CbtChunkSpec {
+  questionType: 'mcq' | 'numerical';
+  count: number;
+  label: string;
+}
+
+function splitIntoChunks(total: number, maxChunk: number, questionType: 'mcq' | 'numerical', baseLabel: string): CbtChunkSpec[] {
+  if (total <= 0) return [];
+  const chunks: CbtChunkSpec[] = [];
+  let remaining = total;
+  let part = 1;
+  while (remaining > 0) {
+    const size = Math.min(maxChunk, remaining);
+    chunks.push({
+      questionType,
+      count: size,
+      label: `${baseLabel} part ${part}`,
+    });
+    remaining -= size;
+    part += 1;
+  }
+  return chunks;
+}
+
 app.post('/api/cbt/section', async (req: Request, res: Response) => {
   const parsed = cbtSectionSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -676,7 +768,19 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
   }
 
   const params = parsed.data;
-  const cacheKey = `${params.presetId}|${params.sectionId}|${params.count}`;
+  const hasExplicitCounts =
+    typeof params.mcqCount === 'number' || typeof params.numericalCount === 'number';
+  const targetNum = hasExplicitCounts
+    ? Math.max(0, Math.min(25, params.numericalCount ?? 0))
+    : params.includeNumerical
+    ? Math.min(5, Math.max(1, Math.round(params.count * 0.2)))
+    : 0;
+  const targetMcq = hasExplicitCounts
+    ? Math.max(0, Math.min(60, params.mcqCount ?? Math.max(0, params.count - targetNum)))
+    : Math.max(0, params.count - targetNum);
+  const effectiveTotal = Math.max(1, targetMcq + targetNum);
+
+  const cacheKey = `${params.presetId}|${params.sectionId}|${targetMcq}|${targetNum}`;
   const cached = cbtSectionCache.get(cacheKey);
   if (cached && Date.now() - cached.createdAt < CBT_CACHE_TTL_MS && cached.questions.length > 0) {
     res.json({
@@ -699,13 +803,13 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
     if (cachedGround && Date.now() - cachedGround.createdAt < CBT_CACHE_TTL_MS) {
       groundingNotes = cachedGround.notes;
       citations = cachedGround.citations;
-    } else if (!params.fast) {
+    } else {
       try {
         const searchPrompt = [
-          `Search official previous year question paper records for ${examLabel} ${params.year} (${params.shiftLabel})`,
+          `Search official previous year question paper records and memory-based solved papers for ${examLabel} ${params.year} (${params.shiftLabel})`,
           `section ${params.sectionLabel} (${params.subject})`,
           `(${EXAM_PORTAL_HINTS[params.exam] || 'official NTA IIT CBSE archive'}).`,
-          'List 4-6 real topics, exact question concepts, numerical types, or recalled question patterns asked in that year and section.',
+          'List 8-10 real high-difficulty concepts, exact numerical styles, diagram/graph/circuit/ray-optics/stereochemistry questions, assertion-reason, and match-list patterns asked in that exact paper and shift.',
         ].join(' ');
         const searchInteraction = await ai.interactions.create({
           model: MODEL_NAME,
@@ -714,7 +818,7 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
           generation_config: { thinking_level: 'low' },
           store: false,
         });
-        groundingNotes = (searchInteraction.output_text ?? '').slice(0, 2200);
+        groundingNotes = (searchInteraction.output_text ?? '').slice(0, 2800);
         citations = extractUrlCitations(searchInteraction);
         pruneCache(cbtGroundingCache, 180);
         cbtGroundingCache.set(groundKey, { createdAt: Date.now(), notes: groundingNotes, citations });
@@ -724,120 +828,222 @@ app.post('/api/cbt/section', async (req: Request, res: Response) => {
       }
     }
 
-    const numCount = params.includeNumerical ? Math.min(3, Math.max(1, Math.round(params.count * 0.25))) : 0;
-    const mcqCount = params.count - numCount;
-    const typeRule =
-      numCount > 0
-        ? `Include ${mcqCount} single-choice MCQ questions (questionType="mcq" with exactly 4 distinct options, NO A./B./C./D. prefixes, correctAnswer matching the exact winning option text) followed by ${numCount} numerical value questions (questionType="numerical", options=[], clean numeric string correctAnswer, unit, tolerance).`
-        : `Every question MUST be single-choice MCQ (questionType="mcq" with exactly 4 distinct options, NO A./B./C./D. prefixes, correctAnswer matching the exact winning option text).`;
-
     const branchNote =
       params.sectionId === 'botany'
-        ? 'Focus strictly on Botany (plant biology, plant physiology, genetics, ecology, biotechnology).'
+        ? 'Focus strictly on Botany (plant biology, plant physiology, cell biology, genetics, ecology, biotechnology, plant kingdom). Include NCERT line-by-line traps, assertion-reason, Match Column I & II, and graph/pyramid/pedigree diagrams.'
         : params.sectionId === 'zoology'
-        ? 'Focus strictly on Zoology (human physiology, animal kingdom, reproduction, health, evolution).'
+        ? 'Focus strictly on Zoology (human physiology, animal kingdom, reproduction, human health & disease, evolution, biotechnology applications). Include NCERT traps, assertion-reason, Match Column I & II, and ECG/oxygen-dissociation/enzyme-kinetics/hormone graphs.'
         : `Focus strictly on ${params.subject}.`;
 
-    const systemInstruction = [
-      `You are assembling an authentic ${examLabel} ${params.year} (${params.shiftLabel}) Computer-Based Test section: ${params.sectionLabel}.`,
-      branchNote,
-      'Match the exact difficulty, syllabus weightage, and style of that year\'s official paper.',
-      'Double-check EVERY calculation, sign, unit, and answer key BEFORE outputting.',
-      'Wrap all math/chemistry expressions cleanly inside single $...$ (e.g., $\\frac{a}{b}$, $x^2$, $\\sqrt{3}$) — never output bare un-delimited LaTeX.',
-      `Set sourceType="pyq" and sourceLabel="${examLabel} ${params.year} · ${params.sectionLabel}".`,
-      'Return strictly valid JSON.',
-    ].join(' ');
+    const subjectDiagramGuide =
+      params.sectionId === 'physics'
+        ? 'MUST include crisp labeled vector SVG diagrams on AT LEAST 35% of questions: projectile trajectories with angle/velocity vectors, inclined planes & pulley FBDs, ray optics (convex/concave lens, mirror, prism ray paths with focal lengths/angles), RC/RL/Wheatstone circuits, v-t/a-t/F-x/P-V indicator graphs, and electric/magnetic field setups.'
+        : params.sectionId === 'chemistry'
+        ? 'MUST include crisp labeled vector SVG diagrams on AT LEAST 30% of questions: organic skeletal structures (cis/trans alkenes, E/Z stereoisomers, substituted benzene rings, chair/ring conformations, reaction schemes with reagents over arrows), potential-energy/reaction-coordinate curves, titration/kinetics/van-der-Waals graphs, and electrochemical/unit-cell schematics.'
+        : params.sectionId === 'mathematics'
+        ? 'MUST include crisp labeled vector SVG diagrams on AT LEAST 30% of questions: coordinate-geometry curves & shaded area-under-curve plots, conic sections (parabola/ellipse/hyperbola with foci/tangents), geometric triangles/circles with marked angles/lengths, piecewise/maxima-minima function graphs, and vector/3D sketches.'
+        : params.sectionId === 'botany' || params.sectionId === 'zoology'
+        ? 'Include crisp labeled vector SVG diagrams on ~25% of questions: sigmoid/logistic growth curves, enzyme-kinetics/Michaelis-Menten plots, ECG/action-potential/oxygen-dissociation curves, pedigree charts, ecological pyramids, or schematic floral/cell diagrams.'
+        : 'Include crisp labeled vector SVG diagrams/graphs/charts on ~25% of questions where visually helpful (geometry figures, bar/line/pie charts, seating arrangements, or physics figures).';
 
-    const userPrompt = [
-      `Produce exactly ${params.count} distinct exam-hall questions for ${examLabel} ${params.year} (${params.shiftLabel}) — Section: ${params.sectionLabel}.`,
-      typeRule,
-      groundingNotes ? `Reference notes from web search on ${params.year} paper:\n${groundingNotes}` : '',
-      'Each question requires: subject, chapter, topic, questionType, sourceType, sourceLabel, difficulty, prompt, options, correctAnswer, tolerance, unit, hint, explanation.',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
+    const syllabusBuckets = [
+      'core fundamentals, laws, and high-weightage Class 11 chapters (multi-step problems)',
+      'applications, graphs, multi-concept synthesis, and early Class 12 chapters',
+      'modern topics, mechanisms, stereochemistry, calculus/optics, and late Class 12 chapters',
+      'assertion-reason, Match List-I with List-II, Statement I & II, and rank-decider edge cases',
+    ];
 
-    const interaction = await ai.interactions.create({
-      model: params.fast ? FAST_MODEL_NAME : MODEL_NAME,
-      input: userPrompt,
-      system_instruction: systemInstruction,
-      generation_config: { thinking_level: params.fast ? 'minimal' : 'low' },
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            questions: {
-              type: 'array',
-              items: {
+    // Keep chunk size <= 10-12 so rich SVG diagrams + rigorous derivations never truncate JSON
+    const maxMcqChunk = 10;
+    const chunks: CbtChunkSpec[] = [
+      ...splitIntoChunks(targetMcq, maxMcqChunk, 'mcq', 'Section A MCQ'),
+      ...splitIntoChunks(targetNum, 5, 'numerical', 'Section B Numerical'),
+    ];
+
+    const cbtSchema = {
+      type: 'object',
+      properties: {
+        questions: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              subject: { type: 'string' },
+              chapter: { type: 'string' },
+              topic: { type: 'string' },
+              questionType: { type: 'string', enum: ['mcq', 'numerical'] },
+              sourceType: { type: 'string', enum: ['pyq', 'generated'] },
+              sourceLabel: { type: 'string' },
+              difficulty: { type: 'string', enum: ['foundation', 'exam', 'challenge'] },
+              prompt: { type: 'string' },
+              diagram: {
                 type: 'object',
                 properties: {
-                  subject: { type: 'string' },
-                  chapter: { type: 'string' },
-                  topic: { type: 'string' },
-                  questionType: { type: 'string', enum: ['mcq', 'numerical'] },
-                  sourceType: { type: 'string', enum: ['pyq', 'generated'] },
-                  sourceLabel: { type: 'string' },
-                  difficulty: { type: 'string', enum: ['foundation', 'exam', 'challenge'] },
-                  prompt: { type: 'string' },
-                  options: { type: 'array', items: { type: 'string' } },
-                  correctAnswer: { type: 'string' },
-                  tolerance: { type: 'number' },
-                  unit: { type: 'string' },
-                  hint: { type: 'string' },
-                  explanation: { type: 'string' },
+                  svg: { type: 'string' },
+                  caption: { type: 'string' },
+                  kind: {
+                    type: 'string',
+                    enum: ['graph', 'physics', 'optics', 'circuit', 'geometry', 'chemistry', 'biology'],
+                  },
                 },
-                required: [
-                  'subject',
-                  'chapter',
-                  'topic',
-                  'questionType',
-                  'sourceType',
-                  'sourceLabel',
-                  'difficulty',
-                  'prompt',
-                  'options',
-                  'correctAnswer',
-                  'hint',
-                  'explanation',
-                ],
+                required: ['svg'],
               },
+              options: { type: 'array', items: { type: 'string' } },
+              correctAnswer: { type: 'string' },
+              tolerance: { type: 'number' },
+              unit: { type: 'string' },
+              hint: { type: 'string' },
+              explanation: { type: 'string' },
             },
+            required: [
+              'subject',
+              'chapter',
+              'topic',
+              'questionType',
+              'sourceType',
+              'sourceLabel',
+              'difficulty',
+              'prompt',
+              'options',
+              'correctAnswer',
+              'hint',
+              'explanation',
+            ],
           },
-          required: ['questions'],
         },
       },
-    });
+      required: ['questions'],
+    };
 
-    const rawText = interaction.output_text?.trim();
-    if (!rawText) {
-      res.status(502).json({ error: 'Empty response received while loading CBT section.' });
-      return;
+    const isJeeMain = params.exam === 'jee_main';
+    const isJeeAdv = params.exam === 'jee_advanced';
+    const rigorLevel = isJeeAdv
+      ? 'JEE Advanced level (brutal multi-concept rank-decider problems combining 2-3 chapters, deep calculus/symmetry/mechanism traps; ZERO easy questions).'
+      : isJeeMain
+      ? 'EXACT real JEE Main NTA shift caliber: NO trivial 1-line plug-in questions! Every question MUST require 2-3 logical steps, unit/sign care, vector/calculus/algebraic manipulation, graph reading, exception knowledge, or stereochemical/mechanistic reasoning. Mix ~20% moderate, ~55% standard multi-step JEE Main, ~25% tough shift-deciders. Include Statement I/II, Assertion-Reason, and Match List-I with List-II items.'
+      : params.exam === 'neet_ug'
+      ? 'EXACT real NEET UG NTA caliber: NCERT line-by-line conceptual traps, Assertion-Reason, Statement I/II, Match List-I/II, multi-step Physics/Physical-Chem numericals, and tricky Organic/Inorganic exceptions — NO overly simplistic 1-word recall.'
+      : 'Authentic full exam-hall difficulty with multi-step reasoning and clever distractors — NO overly easy textbook plugs.';
+
+    const generateChunk = async (chunk: CbtChunkSpec, chunkIdx: number) => {
+      const typeRule =
+        chunk.questionType === 'mcq'
+          ? `Every single question MUST be single-choice MCQ (questionType="mcq" with exactly 4 distinct plausible options, NO A./B./C./D. prefixes, clever exam-style distractors like sign flips or factor-of-2 errors, and correctAnswer matching the exact winning option text).`
+          : isJeeMain
+          ? `Every single question MUST be tough INTEGER-TYPE Numerical Value (questionType="numerical", options=[], multi-step derivation leading to an exact clean integer string correctAnswer like "12" or "4", tolerance=0, concise unit string).`
+          : `Every single question MUST be multi-step Numerical Value (questionType="numerical", options=[], clean numeric string correctAnswer, unit, appropriate tolerance).`;
+
+      const bucketFocus = syllabusBuckets[chunkIdx % syllabusBuckets.length];
+      const systemInstruction = [
+        `You are a veteran NTA / IIT paper setter assembling an authentic ${examLabel} ${params.year} (${params.shiftLabel}) Computer-Based Test section: ${params.sectionLabel} (${chunk.label}).`,
+        branchNote,
+        rigorLevel,
+        subjectDiagramGuide,
+        'SVG Diagram Rules: Use `<svg viewBox="0 0 380 240" xmlns="http://www.w3.org/2000/svg">` with white background `<rect width="380" height="240" fill="#ffffff"/>`, crisp `#0f172a` lines (`stroke-width="1.8"`), subtle `#1d4ed8`/`#dc2626`/`#059669` highlights, `<defs><marker id="arr"...>` for vector/axis arrowheads, and legible `<text font-size="11" font-family="sans-serif" fill="#0f172a">` labels with generous spacing so text NEVER overlaps lines. NEVER refer to a "given figure / shown graph / structure below" unless you include a complete, mathematically accurate `diagram.svg` matching the question data!',
+        `Spread questions across distinct chapters, emphasizing: ${bucketFocus}.`,
+        'Double-check EVERY calculation, sign, stereochemistry label (cis/trans, E/Z, R/S), ray direction, graph intercept/slope, and answer key BEFORE outputting.',
+        'Wrap all math/chemistry expressions cleanly inside single $...$ (e.g., $\\frac{a}{b}$, $x^2$, $\\sqrt{3}$) — never output bare un-delimited LaTeX.',
+        `Set sourceType="pyq" and sourceLabel="${examLabel} ${params.year} · ${params.sectionLabel}".`,
+        'Return strictly valid JSON.',
+      ].join(' ');
+
+      const userPrompt = [
+        `Produce EXACTLY ${chunk.count} distinct, high-rigor exam-hall questions (batch ${chunkIdx + 1} of ${chunks.length}) for ${examLabel} ${params.year} (${params.shiftLabel}) — Section: ${params.sectionLabel}.`,
+        typeRule,
+        `Ensure at least ${Math.max(1, Math.round(chunk.count * 0.3))} questions in this batch include a rich, accurate \`diagram\` object ({ svg, caption, kind }).`,
+        'Avoid repeating identical formulas, numbers, or phrasing across questions in this batch.',
+        groundingNotes ? `Reference notes from web search on ${params.year} paper:\n${groundingNotes}` : '',
+        'Each question requires: subject, chapter, topic, questionType, sourceType, sourceLabel, difficulty, prompt, optional diagram ({ svg, caption, kind }), options, correctAnswer, tolerance, unit, hint, explanation.',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      // Use full MODEL_NAME with thinking_level='low' for genuine exam-grade accuracy & geometry
+      const interaction = await ai.interactions.create({
+        model: MODEL_NAME,
+        input: userPrompt,
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: cbtSchema,
+        },
+      });
+
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) return [];
+      const parsedJson = JSON.parse(rawText) as { questions?: unknown[] };
+      return sanitizeQuestionBatch(
+        Array.isArray(parsedJson.questions) ? parsedJson.questions : [],
+        params.exam,
+        citations,
+        chunk.questionType,
+        'pyq'
+      ).map((q) => ({
+        ...q,
+        subject: params.subject,
+        tolerance: isJeeMain && chunk.questionType === 'numerical' ? 0 : q.tolerance,
+        sourceLabel: `${examLabel.replace(/\s*\([^)]+\)/g, '')} ${params.year} · ${params.sectionLabel}`,
+      }));
+    };
+
+    // Run max 2 chunks concurrently to balance speed vs free-tier rate limits
+    const mcqs: ReturnType<typeof sanitizeQuestionBatch> = [];
+    const nums: ReturnType<typeof sanitizeQuestionBatch> = [];
+    const seenPrompts = new Set<string>();
+    const addUnique = (items: ReturnType<typeof sanitizeQuestionBatch>, bucket: 'mcq' | 'numerical') => {
+      for (const q of items) {
+        const key = q.prompt.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 140);
+        if (key && seenPrompts.has(key)) continue;
+        if (key) seenPrompts.add(key);
+        if (bucket === 'mcq' && q.questionType === 'mcq') mcqs.push(q);
+        else if (bucket === 'numerical' && q.questionType === 'numerical') nums.push(q);
+        else if (bucket === 'mcq' && targetNum === 0) mcqs.push(q);
+      }
+    };
+
+    for (let i = 0; i < chunks.length; i += 2) {
+      const slice = chunks.slice(i, i + 2);
+      const settled = await Promise.allSettled(
+        slice.map((ch, offset) => generateChunk(ch, i + offset))
+      );
+      settled.forEach((result, offset) => {
+        if (result.status === 'fulfilled') {
+          addUnique(result.value, slice[offset].questionType);
+        } else {
+          if (isAuthOrKeyError(result.reason)) {
+            throw result.reason;
+          }
+          console.warn('CBT chunk failed:', formatLogError(result.reason));
+        }
+      });
     }
 
-    const parsedJson = JSON.parse(rawText) as { questions?: unknown[] };
-    const requestedFormat = numCount > 0 ? 'mixed' : 'mcq';
-    const questions = sanitizeQuestionBatch(
-      Array.isArray(parsedJson.questions) ? parsedJson.questions : [],
-      params.exam,
-      citations,
-      requestedFormat,
-      'pyq'
-    ).map((q) => ({
-      ...q,
-      subject: params.subject,
-      sourceLabel: `${examLabel.replace(/\s*\([^)]+\)/g, '')} ${params.year} · ${params.sectionLabel}`,
-    }));
+    // Order strictly: Section A (MCQs) first, Section B (Numerical/Integer) last
+    const orderedQuestions = [
+      ...mcqs.slice(0, targetMcq),
+      ...nums.slice(0, targetNum),
+    ];
 
-    if (questions.length === 0) {
+    // If a chunk fell short, use whatever extra unique items were returned to avoid empty slots
+    if (orderedQuestions.length === 0) {
       res.status(502).json({ error: 'Could not prepare questions for this section. Please retry.' });
       return;
     }
 
-    pruneCache(cbtSectionCache, 200);
-    cbtSectionCache.set(cacheKey, { createdAt: Date.now(), questions, citations });
+    // Re-number IDs uniquely within this section so palette keys never collide
+    const questions = orderedQuestions.map((q, idx) => ({
+      ...q,
+      id: `${params.presetId}_${params.sectionId}_${idx + 1}`,
+    }));
+
+    // Only cache when we got at least 80% of the target count
+    if (questions.length >= Math.max(1, Math.floor(effectiveTotal * 0.8))) {
+      pruneCache(cbtSectionCache, 200);
+      cbtSectionCache.set(cacheKey, { createdAt: Date.now(), questions, citations });
+    }
 
     res.json({ questions, citations, cached: false });
   } catch (err) {

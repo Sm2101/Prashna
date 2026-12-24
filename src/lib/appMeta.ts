@@ -7,8 +7,10 @@
  * - v2.1.0: Dark/Midnight contrast overhaul, LaTeX sanitizer, and minimal-thinking fast start
  * - v2.2.0: Android PWA launch stability fix & global credit/version/copyright footer
  * - v2.3.0: NTA-style CBT Exam Simulator & 10-year paper presets in Tests tab
+ * - v2.3.1: Exact full-length CBT blueprints (75Q JEE Main, 180Q NEET 720M, 150Q CUET) & 3-exit fullscreen lock
+ * - v2.4.0: Vector SVG diagrams (ray optics, graphs, FBDs, cis/trans structures) & true exam-caliber rigor
  */
-export const APP_VERSION = 'v2.3.0';
+export const APP_VERSION = 'v2.4.0';
 export const APP_CREATED_YEAR = 2026;
 export const APP_CREDIT_TEXT = 'Made with ❣️ by SUMIT in INDIA';
 

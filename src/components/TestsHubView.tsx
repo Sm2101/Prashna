@@ -5,6 +5,7 @@ import {
   Clock,
   ExternalLink,
   History,
+  Maximize2,
   Play,
   RotateCcw,
   Trash2,
@@ -66,7 +67,7 @@ export function TestsHubView({
   onChangeExam,
   onLaunchCbt,
 }: TestsHubViewProps) {
-  const [selectedLengthId, setSelectedLengthId] = useState<CbtLengthOption['id']>('half');
+  const [selectedLengthId, setSelectedLengthId] = useState<CbtLengthOption['id']>('full');
   const [yearFilter, setYearFilter] = useState<string>('all');
   const [savedAttempt, setSavedAttempt] = useState<CbtSavedAttempt | null>(() =>
     loadActiveCbt(uid)
@@ -112,8 +113,24 @@ export function TestsHubView({
     setSavedAttempt(null);
   };
 
+  const triggerFullscreen = () => {
+    const el = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (el.requestFullscreen) {
+        void el.requestFullscreen().catch(() => {});
+      } else if (el.webkitRequestFullscreen) {
+        void el.webkitRequestFullscreen();
+      }
+    } catch {
+      // Simulator overlay handles fallback cleanly
+    }
+  };
+
   const handleResumeSaved = () => {
     if (!savedAttempt) return;
+    triggerFullscreen();
     onLaunchCbt({
       ...savedAttempt.config,
       resumeSaved: true,
@@ -121,6 +138,7 @@ export function TestsHubView({
   };
 
   const handleStartPreset = (preset: CbtPaperPreset) => {
+    triggerFullscreen();
     onLaunchCbt(buildCbtLaunchConfig(preset, selectedLength));
   };
 
@@ -268,29 +286,42 @@ export function TestsHubView({
         <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-slate-700">Sections:</span>
-            {sections.map((s) => (
-              <span
-                key={s.id}
-                className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-medium text-slate-700"
-              >
-                {s.label}
-              </span>
-            ))}
+            {sections.map((s) => {
+              const dist = selectedLength.perSection[s.id] ?? {
+                mcq: s.fullMcq,
+                numerical: s.fullNumerical,
+              };
+              const total = dist.mcq + dist.numerical;
+              return (
+                <span
+                  key={s.id}
+                  className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-medium text-slate-700"
+                >
+                  {s.label} ({total}Q{dist.numerical > 0 ? `: ${dist.mcq}+${dist.numerical}` : ''})
+                </span>
+              );
+            })}
           </div>
           <span className="inline-flex items-center gap-1 text-slate-500">
             <Clock className="w-3.5 h-3.5" />
-            {selectedLength.durationMinutes} min · {selectedLength.totalQuestions} questions
+            {selectedLength.durationMinutes} min · {selectedLength.totalQuestions}Q ·{' '}
+            {selectedLength.totalMarks} marks
           </span>
         </div>
       </div>
 
-      {/* Transparency note */}
-      <div className="px-4 py-3 bg-blue-50/70 border border-blue-200 rounded-lg text-xs text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <span>
-          Presets follow each year&apos;s official blueprint using web-grounded PYQ patterns and
-          are cached on the server for fast reuse. For verbatim official PDF booklets, use each
-          card&apos;s <strong>Official PDF</strong> link.
-        </span>
+      {/* Exam Hall Proctoring & Transparency note */}
+      <div className="px-4 py-3 bg-blue-50/70 border border-blue-200 rounded-lg text-xs text-blue-900 space-y-1.5">
+        <p className="flex items-center gap-1.5 font-semibold">
+          <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+          Strict Fullscreen Exam Lock Enabled
+        </p>
+        <p>
+          Full CBT mode runs in forced fullscreen matching the exact question count &amp; 3-hour
+          timer. Exiting fullscreen <strong>3 consecutive times</strong> automatically submits the
+          paper. Presets use web-grounded official blueprints (cached 24h on server) — use{' '}
+          <strong>Official PDF</strong> on any card to open the official NTA/IIT/CBSE booklet.
+        </p>
       </div>
 
       {/* Preset Grid */}

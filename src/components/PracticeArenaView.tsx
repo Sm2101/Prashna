@@ -33,6 +33,7 @@ import {
   type SavedAnswerState,
 } from '../lib/resumeSession';
 import { MathText } from './MathText';
+import { QuestionDiagram } from './QuestionDiagram';
 import type {
   AttemptResult,
   CommunityDraft,
@@ -1103,6 +1104,13 @@ export function PracticeArenaView({
               <div className="text-base sm:text-[17px] text-slate-900 leading-[1.68] whitespace-pre-wrap">
                 <MathText text={currentQuestion.prompt} />
               </div>
+
+              {/* Optional Diagram / Graph / Chemical Structure */}
+              {currentQuestion.diagram?.svg && (
+                <div className="pt-1">
+                  <QuestionDiagram diagram={currentQuestion.diagram} />
+                </div>
+              )}
 
               {/* Answer Input */}
               {currentQuestion.questionType === 'mcq' ? (
