@@ -409,8 +409,12 @@ export async function sendFriendRequest(
   if (me.uid === target.uid) {
     throw new Error('You cannot add yourself as a friend.');
   }
+  const safeFromUsername = isValidUsername(myUsername)
+    ? myUsername
+    : generateDefaultUsername(me.displayName, me.uid);
   const requestId = makePairId(me.uid, target.uid);
   const reqRef = doc(db, 'friendRequests', requestId);
+  let op: OperationType = OperationType.GET;
 
   try {
     const existingSnap = await getDoc(reqRef);
@@ -423,15 +427,17 @@ export async function sendFriendRequest(
         throw new Error('A friend request is already pending.');
       }
       // Re-inviting after a previous decline: delete old record first
+      op = OperationType.DELETE;
       await deleteDoc(reqRef);
     }
 
+    op = OperationType.CREATE;
     await setDoc(reqRef, {
       requestId,
       fromUid: me.uid,
       toUid: target.uid,
       fromName: clamp(me.displayName || 'Student', 100) || 'Student',
-      fromUsername: myUsername,
+      fromUsername: safeFromUsername,
       fromAvatar: cleanAvatar(me.avatarDataUrl),
       fromExam: me.activeExam,
       toName: clamp(target.displayName || 'Student', 100) || 'Student',
@@ -452,7 +458,7 @@ export async function sendFriendRequest(
     ) {
       throw err;
     }
-    handleFirestoreError(err, OperationType.CREATE, `friendRequests/${requestId}`);
+    handleFirestoreError(err, op, `friendRequests/${requestId}`);
   }
 }
 

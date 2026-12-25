@@ -1,18 +1,23 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
   Compass,
   ExternalLink,
   Infinity as InfinityIcon,
+  Play,
+  Swords,
   Target,
   Timer,
 } from 'lucide-react';
-import { EXAM_LIST } from '../data/examCatalog';
+import { EXAM_LIST, getExamSpec } from '../data/examCatalog';
+import { fetchPublicScoreShare, type PublicChallengeShare } from '../lib/shareCardDb';
 import { AppFooter } from './AppFooter';
+import { GuestDemoModal } from './GuestDemoModal';
 import { OfflineIndicator } from './OfflineIndicator';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ShareButton } from './ShareButton';
+import type { ExamId } from '../types/exam';
 
 interface LandingViewProps {
   onSignIn: () => Promise<void>;
@@ -26,6 +31,28 @@ const ARCHIVE_IMG = '/src/assets/images/archive_papers_desk_1797941924086.jpg';
 export function LandingView({ onSignIn, authLoading, authError }: LandingViewProps) {
   const [heroBroken, setHeroBroken] = useState(false);
   const [archiveBroken, setArchiveBroken] = useState(false);
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [demoExam, setDemoExam] = useState<ExamId>('jee_main');
+  const [sharedChallenge, setSharedChallenge] = useState<PublicChallengeShare | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const demoParam = params.get('demo') as ExamId | null;
+    if (demoParam && ['jee_main', 'neet_ug', 'cbse_12', 'cuet_ug'].includes(demoParam)) {
+      setDemoExam(demoParam);
+      setDemoOpen(true);
+    }
+    const challengeId = params.get('challenge');
+    if (challengeId) {
+      void fetchPublicScoreShare(challengeId).then((found) => {
+        if (found) {
+          setSharedChallenge(found);
+          setDemoExam(found.exam);
+        }
+      });
+    }
+  }, []);
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
@@ -84,22 +111,45 @@ export function LandingView({ onSignIn, authLoading, authError }: LandingViewPro
                 topic mastery so tomorrow’s drill targets exactly where you lose marks.
               </p>
 
-              <div className="flex flex-wrap items-center gap-4">
+              {sharedChallenge && (
+                <div className="mb-5 p-4 rounded-xl bg-blue-50 border border-blue-200 flex items-start gap-3">
+                  <Swords className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-slate-900">
+                      {sharedChallenge.creatorName}
+                      {sharedChallenge.creatorUsername ? ` (@${sharedChallenge.creatorUsername})` : ''}{' '}
+                      challenged you!
+                    </p>
+                    <p className="text-xs text-slate-700 mt-0.5">
+                      Scored <span className="font-mono font-bold tabular-nums">{sharedChallenge.score}/{sharedChallenge.maxScore}</span> ({sharedChallenge.accuracy}% accuracy) on{' '}
+                      {getExamSpec(sharedChallenge.exam).shortName} — {sharedChallenge.title}.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  onClick={() => {
+                    setDemoOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                >
+                  <Play className="w-4 h-4" />
+                  {sharedChallenge ? 'Try beating this score' : 'Try 5 questions free'}
+                </button>
                 <button
                   onClick={() => void onSignIn()}
                   disabled={authLoading}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
+                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
                 >
                   {authLoading ? 'Connecting account...' : 'Continue with Google'}
                   <ArrowRight className="w-4 h-4" />
                 </button>
-                <a
-                  href="#modes"
-                  className="inline-flex items-center gap-1.5 px-4 py-3 text-sm font-medium text-slate-700 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
-                >
-                  Explore practice modes
-                </a>
               </div>
+              <p className="text-xs text-slate-500 mt-3">
+                No login needed for the quick demo · 100% free, zero ads
+              </p>
 
               {authError && (
                 <p role="alert" className="mt-4 text-sm text-red-700">
@@ -380,6 +430,19 @@ export function LandingView({ onSignIn, authLoading, authError }: LandingViewPro
       </div>
       <AppFooter />
       <OfflineIndicator />
+
+      {demoOpen && (
+        <GuestDemoModal
+          initialExam={demoExam}
+          challengerName={sharedChallenge?.creatorName}
+          challengerScoreText={
+            sharedChallenge ? `${sharedChallenge.score}/${sharedChallenge.maxScore}` : undefined
+          }
+          onClose={() => setDemoOpen(false)}
+          onSignIn={onSignIn}
+          authLoading={authLoading}
+        />
+      )}
     </div>
   );
 }

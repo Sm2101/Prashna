@@ -12,7 +12,6 @@ import {
   Menu,
   Palette,
   Trophy,
-  User as UserIcon,
   Users,
   X,
 } from 'lucide-react';
@@ -386,37 +385,8 @@ export default function App() {
           })}
         </nav>
 
-        {/* Footer: Profile above Install app (Sign out moved inside Profile) */}
+        {/* Sidebar Footer */}
         <div className="p-4 border-t border-slate-200 space-y-2.5">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveSessionConfig(null);
-              setActiveTab('profile');
-            }}
-            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
-              !activeSessionConfig && activeTab === 'profile'
-                ? 'bg-blue-50 text-blue-700'
-                : 'hover:bg-slate-50 text-slate-900'
-            }`}
-          >
-            {profile.avatarDataUrl ? (
-              <img
-                src={profile.avatarDataUrl}
-                alt={profile.displayName}
-                className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
-              />
-            ) : (
-              <div className="w-8 h-8 rounded-full bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center text-xs font-bold shrink-0">
-                {initials || <UserIcon className="w-3.5 h-3.5" />}
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold truncate">{profile.displayName}</p>
-              <p className="text-[11px] text-slate-500 truncate">Profile &amp; settings</p>
-            </div>
-          </button>
-
           <PWAInstallButton variant="sidebar" />
           <ShareButton variant="sidebar" />
         </div>
@@ -476,20 +446,6 @@ export default function App() {
               })}
             </nav>
             <div className="p-4 border-t border-slate-200 space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveSessionConfig(null);
-                  setActiveTab('profile');
-                  setMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium ${
-                  activeTab === 'profile' ? 'bg-blue-50 text-blue-700' : 'text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <UserIcon className="w-4 h-4" />
-                <span>Profile</span>
-              </button>
               <PWAInstallButton
                 variant="sidebar"
                 onAfterClick={() => setMobileMenuOpen(false)}

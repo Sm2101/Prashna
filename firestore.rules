@@ -563,6 +563,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPublicChallengeShare(data, shareId) {
+      return data.shareId is string
+        && data.shareId == shareId
+        && isValidId(data.shareId)
+        && data.createdBy is string
+        && isValidId(data.createdBy)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
+        && (!('creatorUsername' in data) || (data.creatorUsername is string && (data.creatorUsername == '' || isValidUsername(data.creatorUsername))))
+        && isValidExam(data.exam)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.mode in ['practice', 'cbt']
+        && data.score is number && data.score >= -500 && data.score <= 2000
+        && data.maxScore is number && data.maxScore >= 1 && data.maxScore <= 2000
+        && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
+        && data.correct is number && data.correct >= 0 && data.correct <= 500
+        && data.incorrect is number && data.incorrect >= 0 && data.incorrect <= 500
+        && data.skipped is number && data.skipped >= 0 && data.skipped <= 500
+        && data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 21600
+        && data.createdAt is timestamp;
+    }
+
     // ---- Student Profile (PII isolated to owner) ----
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -1140,7 +1161,12 @@ service cloud.firestore {
 
     // ---- Friend Requests & Accepted Friendships ----
     match /friendRequests/{requestId} {
-      allow get: if isValidId(requestId) && isSignedIn() && request.auth.uid in existing().participants;
+      allow get: if isValidId(requestId)
+        && isSignedIn()
+        && (
+          (resource == null && request.auth.uid in requestId.split('_'))
+          || (resource != null && request.auth.uid in existing().participants)
+        );
       allow list: if isSignedIn() && request.auth.uid in existing().participants;
 
       allow create: if isValidId(requestId)
@@ -1182,7 +1208,12 @@ service cloud.firestore {
 
     // ---- 1:1 Direct Conversations & Shared Targets ----
     match /conversations/{convId} {
-      allow get: if isValidId(convId) && isSignedIn() && request.auth.uid in existing().participants;
+      allow get: if isValidId(convId)
+        && isSignedIn()
+        && (
+          (resource == null && request.auth.uid in convId.split('_'))
+          || (resource != null && request.auth.uid in existing().participants)
+        );
       allow list: if isSignedIn() && request.auth.uid in existing().participants;
 
       allow create: if isValidId(convId)
@@ -1343,6 +1374,34 @@ service cloud.firestore {
       allow delete: if isValidId(challengeId)
         && isVerified()
         && existing().creatorUid == request.auth.uid;
+    }
+
+    // ---- Public Shareable Score Cards (PII-free, link-only get, no list) ----
+    match /publicChallenges/{shareId} {
+      allow get: if isValidId(shareId);
+      allow list: if false;
+
+      allow create: if isValidId(shareId)
+        && isVerified()
+        && isValidPublicChallengeShare(incoming(), shareId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().keys().hasAll([
+          'shareId', 'createdBy', 'creatorName', 'exam', 'title', 'mode',
+          'score', 'maxScore', 'accuracy', 'correct', 'incorrect', 'skipped',
+          'durationSeconds', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'shareId', 'createdBy', 'creatorName', 'creatorUsername', 'exam', 'title', 'mode',
+          'score', 'maxScore', 'accuracy', 'correct', 'incorrect', 'skipped',
+          'durationSeconds', 'createdAt'
+        ])
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isValidId(shareId)
+        && isVerified()
+        && existing().createdBy == request.auth.uid;
     }
   }
 }

@@ -12,6 +12,7 @@ import {
   LogOut,
   Maximize2,
   RotateCcw,
+  Share2,
   ShieldAlert,
   User as UserIcon,
   XCircle,
@@ -41,6 +42,7 @@ import {
 import { printCbtPaper } from '../lib/printSheet';
 import { MathText } from './MathText';
 import { QuestionDiagram } from './QuestionDiagram';
+import { ShareScoreCardModal } from './ShareScoreCardModal';
 import { StudyLoader } from './StudyLoader';
 import type { AttemptResult, GeneratedQuestion, UserProfile } from '../types/exam';
 
@@ -141,6 +143,7 @@ export function CbtSimulatorView({
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [shareScoreOpen, setShareScoreOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [reviewFilter, setReviewFilter] = useState<'all' | 'incorrect' | 'correct' | 'skipped'>('all');
 
@@ -860,7 +863,15 @@ export function CbtSimulatorView({
             </p>
             <p className="text-xs text-white/90">{config.preset.shiftLabel}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShareScoreOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              Share Score Card
+            </button>
             <button
               onClick={() => handleDownloadPaper(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#1d6fa5] hover:bg-[#175a86] text-white rounded"
@@ -875,6 +886,26 @@ export function CbtSimulatorView({
               Back to Tests
             </button>
           </div>
+          {shareScoreOpen && (
+            <ShareScoreCardModal
+              data={{
+                createdBy: profile.uid,
+                creatorName: profile.displayName,
+                creatorUsername: profile.username,
+                exam: config.preset.exam,
+                title: config.preset.title,
+                mode: 'cbt',
+                score: results.score,
+                maxScore: Math.max(1, results.maxScore),
+                accuracy: results.accuracy,
+                correct: results.correct,
+                incorrect: results.incorrect,
+                skipped: results.skipped,
+                durationSeconds: timeUsed,
+              }}
+              onClose={() => setShareScoreOpen(false)}
+            />
+          )}
         </div>
 
         <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6 flex-1">

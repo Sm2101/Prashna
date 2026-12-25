@@ -13,6 +13,7 @@ import {
   MessageSquarePlus,
   RotateCcw,
   Send,
+  Share2,
   Timer,
   WifiOff,
   XCircle,
@@ -35,6 +36,7 @@ import {
 } from '../lib/resumeSession';
 import { MathText } from './MathText';
 import { QuestionDiagram } from './QuestionDiagram';
+import { ShareScoreCardModal } from './ShareScoreCardModal';
 import { StudyLoader } from './StudyLoader';
 import type {
   AttemptResult,
@@ -136,6 +138,7 @@ export function PracticeArenaView({
   const [errorMsg, setErrorMsg] = useState('');
   const [showHint, setShowHint] = useState(false);
   const [sessionCompleted, setSessionCompleted] = useState(false);
+  const [shareScoreOpen, setShareScoreOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [offlineSavedLabel, setOfflineSavedLabel] = useState('');
   const [remainingSeconds, setRemainingSeconds] = useState(
@@ -905,7 +908,38 @@ export function PracticeArenaView({
             >
               Return to overview
             </button>
+            <button
+              type="button"
+              onClick={() => setShareScoreOpen(true)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
+            >
+              <Share2 className="w-4 h-4" />
+              Share score card
+            </button>
           </div>
+          {shareScoreOpen && (
+            <ShareScoreCardModal
+              data={{
+                createdBy: profile.uid,
+                creatorName: profile.displayName,
+                creatorUsername: profile.username,
+                exam: config.exam,
+                title:
+                  config.chapter && config.chapter !== 'All Chapters'
+                    ? `${config.subject} · ${config.chapter}`
+                    : `${config.subject || examSpec.shortName} Practice`,
+                mode: 'practice',
+                score: c.score,
+                maxScore: Math.max(1, c.maxScore),
+                accuracy: acc,
+                correct: c.correctCount,
+                incorrect: c.incorrectCount,
+                skipped: c.skippedCount,
+                durationSeconds: elapsedSeconds,
+              }}
+              onClose={() => setShareScoreOpen(false)}
+            />
+          )}
         </div>
 
         {/* Review answers */}

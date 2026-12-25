@@ -1211,6 +1211,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["challengeId", "convId", "participants", "creatorUid", "creatorName", "creatorUsername", "opponentUid", "opponentName", "opponentUsername", "exam", "subject", "difficulty", "questionCount", "status", "creatorScore", "creatorCorrect", "creatorDone", "opponentScore", "opponentCorrect", "opponentDone", "createdAt", "updatedAt"]
+    },
+    "PublicChallengeShare": {
+      "title": "Public Shareable Score Card",
+      "description": "PII-free snapshot of a completed practice session or CBT mock shared via ?challenge= link on WhatsApp or Reddit.",
+      "type": "object",
+      "properties": {
+        "shareId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdBy": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "creatorUsername": { "type": "string", "maxLength": 24 },
+        "exam": { "type": "string", "enum": ["jee_main", "jee_advanced", "neet_ug", "cbse_12", "cbse_10", "cuet_ug"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mode": { "type": "string", "enum": ["practice", "cbt"] },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "correct": { "type": "number" },
+        "incorrect": { "type": "number" },
+        "skipped": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shareId", "createdBy", "creatorName", "exam", "title", "mode", "score", "maxScore", "accuracy", "correct", "incorrect", "skipped", "durationSeconds", "createdAt"]
     }
   },
   "firestore": {
@@ -1293,6 +1316,10 @@
     "/studyChallenges/{challengeId}": {
       "schema": { "$ref": "#/entities/StudyChallenge" },
       "description": "1v1 friend quiz challenges with live score tracking."
+    },
+    "/publicChallenges/{shareId}": {
+      "schema": { "$ref": "#/entities/PublicChallengeShare" },
+      "description": "Publicly readable (by link only, no list) PII-free score cards for WhatsApp/Reddit challenges."
     }
   }
 }
